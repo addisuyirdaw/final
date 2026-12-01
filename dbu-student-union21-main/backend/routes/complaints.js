@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const Complaint = require('../models/Complaint');
 const User = require('../models/User');
 const { protect, adminOnly, authorize, optionalAuth } = require('../middleware/auth');
@@ -6,10 +7,22 @@ const { validateComplaint } = require('../middleware/validation');
 
 const router = express.Router();
 
-// @desc    Get all complaints
+const COMPLAINT_PRIVILEGED_ROLES = [
+  'admin',
+  'system_admin',
+  'clubs_coordinator',
+  'academic_affairs',
+  'council_president',
+  'council_secretary',
+];
+
+const isComplaintOfficial = (user) =>
+  Boolean(user && (user.isAdmin === true || COMPLAINT_PRIVILEGED_ROLES.includes(user.role)));
+
+// @desc    Get complaints (scoped to own complaints for students, all for privileged officials)
 // @route   GET /api/complaints
-// @access  Public (Optional Auth)
-router.get('/', optionalAuth, async (req, res) => {
+// @access  Private
+router.get('/', protect, async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
@@ -20,16 +33,20 @@ router.get('/', optionalAuth, async (req, res) => {
     // Build query
     let query = {};
 
-    // All users can see all complaints
+    if (!isComplaintOfficial(req.user)) {
+      query.submittedBy = req.user._id || req.user.id;
+    }
+
     if (status) query.status = status;
     if (category) query.category = category;
     if (priority) query.priority = priority;
 
     if (search) {
+      const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { caseId: { $regex: search, $options: 'i' } }
+        { title: { $regex: safeSearch, $options: 'i' } },
+        { description: { $regex: safeSearch, $options: 'i' } },
+        { caseId: { $regex: safeSearch, $options: 'i' } }
       ];
     }
 
@@ -176,10 +193,10 @@ router.get('/stats/overview', protect, adminOnly, async (req, res) => {
   }
 });
 
-// @desc    Get single complaint
+// @desc    Get single complaint (submitter or privileged official only)
 // @route   GET /api/complaints/:id
-// @access  Public (Optional Auth)
-router.get('/:id', optionalAuth, async (req, res) => {
+// @access  Private
+router.get('/:id', protect, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(404).json({
@@ -200,7 +217,15 @@ router.get('/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    // All users can access complaint details
+    const requesterId = String(req.user._id || req.user.id || '');
+    const submitterId = String(complaint.submittedBy?._id || complaint.submittedBy || '');
+    if (!isComplaintOfficial(req.user) && submitterId !== requesterId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only view your own complaints.'
+      });
+    }
+
     res.json({
       success: true,
       complaint

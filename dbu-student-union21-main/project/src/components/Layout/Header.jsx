@@ -8,10 +8,8 @@ import { useFeatureVisibility } from "../../contexts/FeatureVisibilityContext";
 import { NotificationBadge } from "./NotificationBadge";
 import { NotificationDropdown } from "./NotificationDropdown";
 import { TemariNetMark } from "../Common/TemariNetLogo";
-import { apiService } from "../../services/api";
+import { apiService, API_ORIGIN as API_BASE } from "../../services/api";
 import "../../app.css";
-
-const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "https://dbu-student-portal-2.onrender.com/api" : "http://localhost:5000/api")).replace(/\/api$/, "");
 
 export function Header() {
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -350,9 +348,7 @@ export function Header() {
 								  Boolean(user.club) ||
 								  user.username === 'dbu10101040' ||
 								  ((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
-								   (user.role === 'president' || user.role === 'council_president')) ||
-								  Boolean(user.name && user.name.toLowerCase().includes('yirga')) ||
-								  Boolean(user.username && user.username.toLowerCase().includes('yirga'))) && (
+								   user.role === 'president' && user.isAdmin !== true)) && (
 									<Link
 										to="/president"
 										className="bg-indigo-700 text-white px-2.5 py-1 rounded-lg text-xs hover:bg-indigo-800 transition-colors font-semibold shadow-sm whitespace-nowrap flex items-center gap-1"
@@ -502,9 +498,7 @@ export function Header() {
 						  Boolean(user.club) ||
 						  user.username === 'dbu10101040' ||
 						  ((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
-						   (user.role === 'president' || user.role === 'council_president')) ||
-						  Boolean(user.name && user.name.toLowerCase().includes('yirga')) ||
-						  Boolean(user.username && user.username.toLowerCase().includes('yirga'))) && (
+						   user.role === 'president' && user.isAdmin !== true)) && (
 							<Link
 								to="/president"
 								className="block px-3 py-2 text-indigo-700 bg-indigo-50 font-bold hover:bg-indigo-100 rounded-md mt-2 flex items-center gap-1.5"

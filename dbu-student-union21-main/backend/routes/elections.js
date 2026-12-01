@@ -1,7 +1,21 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const Election = require('../models/Election');
 const User = require('../models/User');
 const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
+
+const isUnionElectionAuthority = (user) => {
+  if (!user) return false;
+  // Union President (dbu10101020) carries isAdmin: true alongside role: 'president';
+  // ordinary club presidents (role: 'president', isAdmin: false) must NEVER control union elections.
+  return Boolean(
+    user.role === 'council_president' ||
+    user.role === 'electoral_admin' ||
+    user.role === 'asmerach_committee' ||
+    user.role === 'system_admin' ||
+    (user.isAdmin === true && ['president', 'admin', 'system_admin', 'council_president'].includes(user.role))
+  );
+};
 const { validateElection } = require('../middleware/validation');
 
 const router = express.Router();
@@ -34,6 +48,7 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     const elections = await Election.find(query)
+      .select('-voters -candidates.voters')
       .populate('createdBy', 'name email role')
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -168,8 +183,8 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     const election = await Election.findById(req.params.id)
-      .populate('createdBy', 'name email role')
-      .populate('voters.user', 'name email studentId');
+      .select('-voters -candidates.voters')
+      .populate('createdBy', 'name email role');
 
     if (!election) {
       return res.status(404).json({ success: false, message: 'Election not found' });
@@ -195,14 +210,17 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     if (needsUpdate) await election.save();
 
-    // Hide voters for non-admins
-    if (!req.user || !req.user.isAdmin) {
-      election.voters = election.voters.map(v => ({ votedAt: v.votedAt }));
+    const electionObj = election.toObject();
+    electionObj.canVote = election.status === 'active';
+    if (req.user) {
+      const voterExists = await Election.exists({
+        _id: election._id,
+        'voters.user': req.user._id || req.user.id,
+      });
+      electionObj.hasVoted = Boolean(voterExists);
     }
 
-    election.canVote = election.status === 'active'; // 👈 frontend flag
-
-    res.json({ success: true, election });
+    res.json({ success: true, election: electionObj });
   } catch (error) {
     console.error('Get election error:', error);
     res.status(500).json({ success: false, message: 'Server error fetching election' });
@@ -215,7 +233,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
    @access  Private/Admin
 =========================== */
 router.post('/', protect, adminOnly, validateElection, async (req, res) => {
-  if (req.user.role !== 'president') {
+  if (!isUnionElectionAuthority(req.user)) {
     return res.status(403).json({ success: false, message: 'Only the University President can authorize election cycles.' });
   }
   try {
@@ -267,7 +285,7 @@ router.post('/', protect, adminOnly, validateElection, async (req, res) => {
    @access  Private/Admin
 =========================== */
 router.put('/:id', protect, adminOnly, async (req, res) => {
-  if (req.user.role !== 'president') {
+  if (!isUnionElectionAuthority(req.user)) {
     return res.status(403).json({ success: false, message: 'Only the University President can authorize election cycles.' });
   }
   try {
@@ -315,7 +333,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
    @access  Private/Admin
 =========================== */
 router.delete('/:id', protect, adminOnly, async (req, res) => {
-  if (req.user.role !== 'president') {
+  if (!isUnionElectionAuthority(req.user)) {
     return res.status(403).json({ success: false, message: 'Only the University President can authorize election cycles.' });
   }
   try {
@@ -340,15 +358,20 @@ router.delete('/:id', protect, adminOnly, async (req, res) => {
 =========================== */
 router.post('/:id/vote', protect, async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Election not found' });
+    }
+
     const { candidateId } = req.body;
-    if (!candidateId) return res.status(400).json({ success: false, message: 'Candidate ID is required' });
+    if (!candidateId || !mongoose.Types.ObjectId.isValid(candidateId)) {
+      return res.status(400).json({ success: false, message: 'Valid Candidate ID is required' });
+    }
 
-    if ((req.user.isAdmin || req.user.role === 'admin') &&
-      req.user.role !== 'admin' &&
-      req.user.username !== 'dbu10101021')
+    if (req.user.isAdmin || ['admin', 'system_admin'].includes(req.user.role)) {
       return res.status(403).json({ success: false, message: 'Administrators cannot vote' });
+    }
 
-    const election = await Election.findById(req.params.id);
+    const election = await Election.findById(req.params.id).select('status startDate endDate candidates');
     if (!election) return res.status(404).json({ success: false, message: 'Election not found' });
 
     // Strict time-bound check
@@ -357,35 +380,53 @@ router.post('/:id/vote', protect, async (req, res) => {
       return res.status(400).json({ success: false, message: 'This election is currently locked outside of the authorized time range.' });
     }
 
-    if (election.status !== 'active')
+    if (election.status !== 'active') {
       return res.status(400).json({ success: false, message: 'Election is not active' });
-
-    if (election.hasUserVoted(req.user._id || req.user.id))
-      return res.status(400).json({ success: false, message: 'You have already voted' });
+    }
 
     const candidate = election.candidates.id(candidateId);
     if (!candidate) return res.status(400).json({ success: false, message: 'Invalid candidate' });
 
-    election.voters.push({
-      user: req.user._id || req.user.id,
-      candidate: candidateId,
-      ipAddress: req.ip
-    });
+    const voterId = req.user._id || req.user.id;
+    // Atomic update prevents double-voting race conditions, while storing an unlinked
+    // opaque ObjectId preserves ballot secrecy without altering the existing schema.
+    const updatedElection = await Election.findOneAndUpdate(
+      {
+        _id: election._id,
+        status: 'active',
+        startDate: { $lte: now },
+        endDate: { $gte: now },
+        'candidates._id': candidate._id,
+        'voters.user': { $ne: voterId },
+      },
+      {
+        $push: {
+          voters: {
+            user: voterId,
+            candidate: new mongoose.Types.ObjectId(),
+            votedAt: now,
+          },
+        },
+        $inc: {
+          'candidates.$.votes': 1,
+          totalVotes: 1,
+        },
+      },
+      { new: true }
+    ).select('totalVotes');
 
-    candidate.votes += 1;
-    candidate.voters.push(req.user.id);
-    election.totalVotes += 1;
+    if (!updatedElection) {
+      return res.status(400).json({ success: false, message: 'You have already voted or election is no longer active' });
+    }
 
-    await election.save();
-
-    await User.findByIdAndUpdate(req.user._id || req.user.id, {
+    await User.findByIdAndUpdate(voterId, {
       $addToSet: { votedElections: election._id }
     });
 
     res.json({
       success: true,
       message: 'Vote cast successfully',
-      election: { id: election._id, totalVotes: election.totalVotes, hasVoted: true }
+      election: { id: election._id, totalVotes: updatedElection.totalVotes, hasVoted: true }
     });
   } catch (error) {
     console.error('Vote error:', error);
@@ -399,7 +440,7 @@ router.post('/:id/vote', protect, async (req, res) => {
    @access  Private/Admin
 =========================== */
 router.post('/:id/announce', protect, adminOnly, async (req, res) => {
-  if (req.user.role !== 'president') {
+  if (!isUnionElectionAuthority(req.user)) {
     return res.status(403).json({ success: false, message: 'Only the University President can authorize election cycles.' });
   }
   try {

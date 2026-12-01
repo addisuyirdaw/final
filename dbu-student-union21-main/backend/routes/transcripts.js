@@ -7,7 +7,7 @@ const Club = require('../models/Club');
 const Attendance = require('../models/Attendance');
 const Certificate = require('../models/Certificate');
 const TranscriptRecord = require('../models/TranscriptRecord');
-const { protect } = require('../middleware/auth');
+const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
 
 /**
  * Helper: compile full co-curricular transcript data for a student
@@ -76,16 +76,18 @@ async function compileStudentTranscript(studentId) {
     type: att.eventId ? 'OFFICIAL_EVENT' : 'LEGACY_ACTIVITY',
   }));
 
-  // 3. Gather certificates if any
+  // 3. Gather verified certificates if any
   let certificates = [];
   try {
     certificates = await Certificate.find({
+      status: 'VALID',
       $or: [
-        { student: student._id },
-        { studentId: student.username },
-        { recipientStudentId: student.username },
+        { studentId: String(student._id) },
+        ...(student.username ? [{ studentUsername: student.username }] : []),
       ],
-    }).lean();
+    })
+      .select('-verificationHash')
+      .lean();
   } catch (err) {
     console.warn('Certificate lookup note:', err.message);
   }
@@ -200,28 +202,43 @@ router.get('/me', protect, async (req, res) => {
   }
 });
 
+const TRANSCRIPT_OFFICIAL_ROLES = [
+  'admin',
+  'system_admin',
+  'clubs_coordinator',
+  'academic_affairs',
+  'council_president',
+  'council_secretary',
+];
+
+const isTranscriptOfficial = (user) =>
+  Boolean(user && (user.isAdmin === true || TRANSCRIPT_OFFICIAL_ROLES.includes(user.role)));
+
 // @desc    Append manual co-curricular activity (Admin / Coordinator)
 // @route   POST /api/transcripts/record
 // @access  Private (Admin / Coordinator)
-router.post('/record', protect, async (req, res) => {
+router.post('/record', protect, adminOnly, async (req, res) => {
   try {
-    const isAuthorized =
-      req.user.isAdmin ||
-      ['admin', 'superadmin', 'clubs_coordinator', 'academic_affairs'].includes(req.user.role);
-
-    if (!isAuthorized) {
+    if (!isTranscriptOfficial(req.user)) {
       return res.status(403).json({
         success: false,
-        message: 'Access denied: Only academic coordinators or admins can add manual transcript records',
+        message: 'Access denied: Only academic coordinators or authorized officials can add manual transcript records',
       });
     }
 
-    const { studentId, title, activityType, organization, academicYear, hours, role, description } = req.body;
-
-    if (!studentId || !title || !organization || !academicYear) {
+    const { studentId, title, activityType, organization, hours, role, category } = req.body;
+    if (!studentId || !title || !organization) {
       return res.status(400).json({
         success: false,
-        message: 'studentId, title, organization, and academicYear are required fields.',
+        message: 'studentId, title, and organization are required',
+      });
+    }
+
+    const mongoose = require('mongoose');
+    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid studentId format',
       });
     }
 
@@ -233,31 +250,31 @@ router.post('/record', protect, async (req, res) => {
       });
     }
 
-    const record = {
+    const activityEntry = {
       title,
-      activityType: activityType || 'Leadership',
       organization,
-      academicYear,
-      date: new Date(),
-      hours: Number(hours) || 0,
-      role: role || 'Member',
-      description: description || '',
-      verified: true,
-      verifiedBy: req.user._id,
-      verifiedAt: new Date(),
-      source: 'MANUAL',
+      category: category || activityType || 'Leadership',
+      role: role || 'Participant',
+      hoursContributed: Math.max(0, Number(hours) || 0),
+      verifiedBy: req.user.name || 'DBU Student Union Affairs',
+      status: 'VERIFIED',
     };
 
-    if (!student.transcriptRecords) {
-      student.transcriptRecords = [];
-    }
-    student.transcriptRecords.push(record);
-    await student.save();
+    const transcriptDoc = await TranscriptRecord.findOneAndUpdate(
+      { studentId: student._id },
+      {
+        $setOnInsert: { studentId: student._id },
+        $push: { activities: activityEntry },
+      },
+      { upsert: true, new: true }
+    );
+
+    const savedActivity = transcriptDoc.activities[transcriptDoc.activities.length - 1];
 
     res.status(201).json({
       success: true,
       message: 'Co-curricular record appended successfully',
-      record,
+      record: savedActivity,
     });
   } catch (error) {
     console.error('Add transcript record error:', error);
@@ -271,8 +288,8 @@ router.post('/record', protect, async (req, res) => {
 
 // @desc    Get co-curricular transcript for student by ID
 // @route   GET /api/students/:id/transcript or /api/transcripts/student/:id
-// @access  Public / Authenticated
-router.get('/:id/transcript', async (req, res) => {
+// @access  Public verification (PII omitted unless authenticated owner or official)
+router.get('/:id/transcript', optionalAuth, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -297,6 +314,12 @@ router.get('/:id/transcript', async (req, res) => {
         success: false,
         message: 'Could not compile transcript records.',
       });
+    }
+
+    const requesterId = String(req.user?._id || req.user?.id || '');
+    const isOwner = Boolean(requesterId && requesterId === String(student._id));
+    if (!isOwner && !isTranscriptOfficial(req.user) && transcript.student) {
+      delete transcript.student.email;
     }
 
     res.json({

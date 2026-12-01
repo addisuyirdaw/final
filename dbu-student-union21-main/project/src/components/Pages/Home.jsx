@@ -5,10 +5,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { Vote, Users, MessageSquare, Building, ArrowRight, ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { motion } from "framer-motion";
-import { apiService } from "../../services/api";
+import { apiService, API_ORIGIN as CAROUSEL_API_BASE } from "../../services/api";
 import "../../app.css";
-
-const CAROUSEL_API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://dbu-student-portal-2.onrender.com/api' : 'http://localhost:5000/api')).replace(/\/api$/, "");
 
 const getProfessionalAuthor = (role) => {
 	switch (role) {
@@ -179,7 +177,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 
 		const fetchLeadership = async () => {
 			try {
-				const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://dbu-student-portal-2.onrender.com/api' : 'http://localhost:5000/api')).replace(/\/api$/, "");
+				const API_BASE = CAROUSEL_API_BASE;
 				const res = await fetch(`${API_BASE}/api/leadership/all`);
 				const data = await res.json();
 				if (data.success && data.profiles) {
@@ -413,7 +411,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 								/>
 
 								{/* Admin delete button — only on dynamic (uploaded) slides */}
-								{slide.isDynamic && (user?.isAdmin || ['Giziew','Sintayew','Sintayehu','Genete','Kalkidan'].some(n => user?.name?.includes(n))) && (
+								{slide.isDynamic && (user?.isAdmin || ['admin', 'system_admin', 'council_president'].includes(user?.role)) && (
 									<button
 										onClick={() => deleteCarouselSlide(slide.dbId)}
 										title="Remove this slide"

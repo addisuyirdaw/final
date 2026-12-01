@@ -1,30 +1,133 @@
 /** @format */
 const express = require('express');
+const mongoose = require('mongoose');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
-const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
+const Club = require('../models/Club');
+const SystemConfig = require('../models/SystemConfig');
+const { protect, adminOnly } = require('../middleware/auth');
 
 const router = express.Router();
 
+const OFFICIAL_CERT_ISSUER_ROLES = [
+  'admin',
+  'system_admin',
+  'clubs_coordinator',
+  'council_president',
+  'council_secretary',
+  'academic_affairs',
+];
+
+const LEADERSHIP_CERT_ROLES = [
+  'club representative',
+  'president',
+  'vice president',
+  'vice_president',
+  'secretary',
+  'treasurer',
+  'officer',
+];
+
+async function verifyCertificateIssuanceAuthority({ requester, targetUser, club, requestedRole }) {
+  const requesterId = String(requester._id || requester.id || '');
+  const targetId = String(targetUser._id);
+
+  const isPrivilegedOfficial =
+    requester.isAdmin === true || OFFICIAL_CERT_ISSUER_ROLES.includes(requester.role);
+
+  const clubLeadershipIds = [
+    club.leadership?.president,
+    club.leadership?.vicePresident,
+    club.leadership?.secretary,
+    club.leadership?.treasurer,
+  ]
+    .filter(Boolean)
+    .map(String);
+
+  const isRequesterClubLeader = clubLeadershipIds.includes(requesterId);
+  const isTargetClubLeader = clubLeadershipIds.includes(targetId);
+  const isSelfRequest = requesterId === targetId;
+
+  if (!isPrivilegedOfficial && !isRequesterClubLeader && !isSelfRequest) {
+    return {
+      authorized: false,
+      status: 403,
+      message: 'Access denied. You are not authorized to issue certificates for another student.',
+    };
+  }
+
+  const approvedMember = (club.members || []).find(
+    (m) => m.user && String(m.user) === targetId && m.status === 'approved'
+  );
+
+  if (!isPrivilegedOfficial) {
+    if (!isTargetClubLeader && !approvedMember) {
+      return {
+        authorized: false,
+        status: 403,
+        message: 'Access denied. Student is not an approved member or leader of this club.',
+      };
+    }
+
+    if (club.certificateDownloadEnabled === false) {
+      return {
+        authorized: false,
+        status: 403,
+        message: 'Certificate issuance is currently restricted for this club.',
+      };
+    }
+
+    if (!isTargetClubLeader) {
+      let attendanceRatioRequired = true;
+      try {
+        const cfg = await SystemConfig.findOne({ _key: 'global' }).lean();
+        if (cfg && typeof cfg.attendanceRatioRequired === 'boolean') {
+          attendanceRatioRequired = cfg.attendanceRatioRequired;
+        }
+      } catch (_) { /* default required */ }
+
+      if (attendanceRatioRequired) {
+        const totalHeld = club.totalEventsHeld || 0;
+        const attended = approvedMember.attendanceCount || 0;
+        const requiredPercent = club.minAttendanceForCertificate || 75;
+        const percentage = totalHeld > 0 ? Math.round((attended / totalHeld) * 100) : 0;
+
+        if (percentage < requiredPercent) {
+          return {
+            authorized: false,
+            status: 403,
+            message: `Access denied. Minimum club attendance (${requiredPercent}%) is required for certificate issuance.`,
+          };
+        }
+      }
+
+      const normalizedRequestedRole = String(requestedRole || '').trim().toLowerCase();
+      if (LEADERSHIP_CERT_ROLES.includes(normalizedRequestedRole)) {
+        return {
+          authorized: false,
+          status: 403,
+          message: 'Access denied. Only verified club leaders or administrators may hold leadership role certificates.',
+        };
+      }
+    }
+  }
+
+  return { authorized: true };
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // POST /api/certificates/issue
-// Issue (or retrieve existing) certificate for a student + club + role
-// Auth: logged-in (any user can request their own; admin can issue for others)
+// Issue (or retrieve existing) certificate for an eligible student + club + role
+// Auth: Verified privileged official, verified club leader for their club, or eligible self-claiming member
 // ────────────────────────────────────────────────────────────────────────────
 router.post('/issue', protect, async (req, res) => {
   try {
     const {
       studentId,
-      studentName,
-      studentUsername,
-      studentDepartment,
-      studentYear,
-      profileImage,
       clubId,
-      clubName,
-      clubNameAm,
       role,
       roleAm,
+      clubNameAm,
       joinedAt,
       startDateGC,
       endDateGC,
@@ -32,15 +135,47 @@ router.post('/issue', protect, async (req, res) => {
       endDateEC,
     } = req.body;
 
-    if (!studentId || !clubId || !role || !studentName || !clubName) {
-      return res.status(400).json({ success: false, message: 'studentId, clubId, role, studentName and clubName are required' });
+    if (!studentId || !clubId || !role) {
+      return res.status(400).json({ success: false, message: 'studentId, clubId, and role are required' });
     }
+
+    if (!mongoose.Types.ObjectId.isValid(studentId) || !mongoose.Types.ObjectId.isValid(clubId)) {
+      return res.status(400).json({ success: false, message: 'Invalid studentId or clubId' });
+    }
+
+    const [targetUser, club] = await Promise.all([
+      User.findById(studentId).select('name username department year profileImage isActive'),
+      Club.findById(clubId),
+    ]);
+
+    if (!targetUser) {
+      return res.status(404).json({ success: false, message: 'Target student record not found' });
+    }
+    if (!club) {
+      return res.status(404).json({ success: false, message: 'Club not found' });
+    }
+
+    const authCheck = await verifyCertificateIssuanceAuthority({
+      requester: req.user,
+      targetUser,
+      club,
+      requestedRole: role,
+    });
+
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ success: false, message: authCheck.message });
+    }
+
+    const canonicalStudentId = String(targetUser._id);
+    const canonicalClubId = String(club._id);
+    const canonicalStudentName = targetUser.name;
+    const canonicalClubName = club.name;
 
     // ── Idempotency: return existing VALID certificate for same student+club+role ──
     const existing = await Certificate.findOne({
-      studentId,
-      clubId,
-      role,
+      studentId: canonicalStudentId,
+      clubId: canonicalClubId,
+      role: String(role).trim(),
       status: 'VALID',
     });
 
@@ -72,25 +207,25 @@ router.post('/issue', protect, async (req, res) => {
     // ── Compute server-side HMAC hash (secret never leaves the backend) ──
     const verificationHash = Certificate.computeHash(
       certificateNumber,
-      studentId,
-      clubId,
-      role,
+      canonicalStudentId,
+      canonicalClubId,
+      String(role).trim(),
       issueDate
     );
 
     const cert = await Certificate.create({
       certificateNumber,
       verificationCode,
-      studentId,
-      studentName,
-      studentUsername,
-      studentDepartment,
-      studentYear,
-      profileImage,
-      clubId,
-      clubName,
+      studentId: canonicalStudentId,
+      studentName: canonicalStudentName,
+      studentUsername: targetUser.username,
+      studentDepartment: targetUser.department,
+      studentYear: targetUser.year,
+      profileImage: targetUser.profileImage,
+      clubId: canonicalClubId,
+      clubName: canonicalClubName,
       clubNameAm,
-      role,
+      role: String(role).trim(),
       roleAm,
       issueDate,
       joinedAt: joinedAt ? new Date(joinedAt) : undefined,
@@ -124,6 +259,14 @@ router.post('/issue', protect, async (req, res) => {
     console.error('Certificate issue error:', err);
     return res.status(500).json({ success: false, message: 'Failed to issue certificate', error: err.message });
   }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/certificates/verify/ping
+// Lightweight health warm-up ping used by VerifyPage before lookup
+// ────────────────────────────────────────────────────────────────────────────
+router.get('/verify/ping', (_req, res) => {
+  return res.status(200).json({ success: true, ok: true });
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -255,8 +398,10 @@ router.get('/student/:studentId', protect, async (req, res) => {
     const { studentId } = req.params;
     const requesterId = req.user._id?.toString() || req.user.id?.toString();
 
-    // Only the student themselves or an admin can view
-    if (studentId !== requesterId && !req.user.isAdmin) {
+    // Only the student themselves or an authorized official can view
+    const isOfficial =
+      req.user.isAdmin === true || OFFICIAL_CERT_ISSUER_ROLES.includes(req.user.role);
+    if (studentId !== requesterId && !isOfficial) {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
 

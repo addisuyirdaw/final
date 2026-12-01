@@ -9,43 +9,111 @@ const { protect, adminOnly, clubLeader } = require('../middleware/auth');
 const router = express.Router();
 
 const uploadDir = path.join(__dirname, '../uploads/reports');
-if (!fs.existsSync(uploadDir)){
-    fs.mkdirSync(uploadDir, { recursive: true });
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+const ALLOWED_REPORT_EXTS = new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.png', '.jpg', '.jpeg', '.webp', '.txt']);
+const ALLOWED_REPORT_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+]);
+
 const storage = multer.diskStorage({
-  destination: function(req, file, cb) {
+  destination: function (req, file, cb) {
     cb(null, uploadDir);
   },
-  filename: function(req, file, cb) {
-    cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + path.extname(file.originalname));
+  filename: function (req, file, cb) {
+    const ext = path.extname(file.originalname).toLowerCase();
+    cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + ext);
   }
 });
 
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: function (req, file, cb) {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (ALLOWED_REPORT_EXTS.has(ext) && ALLOWED_REPORT_MIMES.has(file.mimetype)) {
+      return cb(null, true);
+    }
+    const fileError = new Error('Unsupported report file type. Allowed: PDF, Office documents, images, and TXT.');
+    fileError.statusCode = 400;
+    return cb(fileError);
+  },
+});
 
-// @desc    Force download of attached report files bypassing browser HTML render
+const REPORT_ADMIN_ROLES = ['admin', 'system_admin', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary'];
+
+const isReportOfficial = (user) =>
+  Boolean(user && (user.isAdmin === true || REPORT_ADMIN_ROLES.includes(user.role)));
+
+const isClubReportLeader = (club, user) => {
+  if (!user || !club?.leadership) return false;
+  const requesterId = String(user._id || user.id || '');
+  return [
+    club.leadership.president,
+    club.leadership.vicePresident,
+    club.leadership.secretary,
+    club.leadership.treasurer,
+  ]
+    .filter(Boolean)
+    .some((id) => String(id) === requesterId);
+};
+
+// @desc    Force download of attached report files (authenticated & authorized)
 // @route   GET /api/reports/download/:filename
-// @access  Public
-router.get('/download/:filename', async (req, res) => {
+// @access  Private
+router.get('/download/:filename', protect, async (req, res) => {
   try {
-    const filePath = path.join(__dirname, '../uploads/reports', req.params.filename);
+    const safeFilename = path.basename(req.params.filename || '');
+    if (!safeFilename || safeFilename !== req.params.filename) {
+      return res.status(400).send('Invalid filename.');
+    }
+
+    const escapedName = safeFilename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const report = await ActivityReport.findOne({ fileUrl: { $regex: `/${escapedName}$` } }).select('+fileData');
+
+    if (!report) {
+      return res.status(404).json({ success: false, message: 'Report attachment not found.' });
+    }
+
+    if (!['PUBLISHED', 'APPROVED'].includes(report.status)) {
+      const requesterId = String(req.user._id || req.user.id || '');
+      const isOfficial = isReportOfficial(req.user);
+      const isSubmitter = report.submittedBy && String(report.submittedBy) === requesterId;
+      let isLeader = false;
+      if (!isOfficial && !isSubmitter && report.club) {
+        const club = await Club.findById(report.club).select('leadership');
+        isLeader = isClubReportLeader(club, req.user);
+      }
+      if (!isOfficial && !isSubmitter && !isLeader) {
+        return res.status(403).json({ success: false, message: 'Access denied to unpublished report attachment.' });
+      }
+    }
+
+    const filePath = path.join(uploadDir, safeFilename);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     if (fs.existsSync(filePath)) {
       return res.download(filePath);
     }
 
-    // Try database fallback if file is not found on disk (ephemeral filesystem self-healing)
-    const report = await ActivityReport.findOne({ fileUrl: { $regex: req.params.filename } }).select('+fileData');
-
     if (report && report.fileData) {
-      const dir = path.dirname(filePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
       }
 
       const fileBuffer = Buffer.from(report.fileData, 'base64');
       fs.writeFileSync(filePath, fileBuffer);
-      console.log(`✨ Self-healed missing file during download: ${req.params.filename}`);
       return res.download(filePath);
     }
 
@@ -65,7 +133,7 @@ router.post('/club/:clubId', protect, upload.single('file'), async (req, res) =>
     console.log('FILE RECEIVED:', req.file);
     const data = req.file ? req.body : req.body;
     if (!req.body.title) { console.log('BODY IS EMPTY - MULTIPLE PARSING FAIL'); }
-    
+
     const { title, description, date, photos, documentUrl, reportType, eventId, objectives, results, outcomes, challenges, lessonsLearned, followUpActions, participantFeedback, status } = data;
     // We intentionally map to /uploads/ instead of req.file.path to maintain valid browser URL static routing
     const fileUrl = req.file ? `/uploads/reports/${req.file.filename}` : undefined;
@@ -83,22 +151,33 @@ router.post('/club/:clubId', protect, upload.single('file'), async (req, res) =>
       }
     }
 
+    const cleanupTempUpload = () => {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        try { fs.unlinkSync(req.file.path); } catch (_) {}
+      }
+    };
+
     // Check if user is member or leader
     const club = await Club.findById(req.params.clubId);
-    if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
+    if (!club) {
+      cleanupTempUpload();
+      return res.status(404).json({ success: false, message: 'Club not found' });
+    }
 
-    const isLeader = (club.leadership?.president?.toString() === req.user._id?.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id?.toString()) ||
-      req.user.role === 'president' || req.user.role === 'clubs_coordinator' || req.user.role === 'admin' || req.user.isAdmin;
+    const isLeader = isClubReportLeader(club, req.user) ||
+      req.user.isAdmin === true ||
+      ['admin', 'system_admin', 'clubs_coordinator', 'council_president'].includes(req.user.role);
 
     const isMember = club.members?.find(m => m.user?.toString() === req.user._id?.toString() && m.status === 'approved');
 
     if (!isLeader && !isMember) {
+      cleanupTempUpload();
       return res.status(403).json({ success: false, message: 'You must be a member or leader of this club to submit a report' });
     }
 
     // Only leaders can submit structured administrative documents
     if (!isLeader && reportType && ['ANNUAL_REPORT', 'DOCUMENT', 'ADMIN_REQUEST'].includes(reportType)) {
+      cleanupTempUpload();
       return res.status(403).json({ success: false, message: 'Only Club Representatives can submit structured administrative documents.' });
     }
 
@@ -113,7 +192,7 @@ router.post('/club/:clubId', protect, upload.single('file'), async (req, res) =>
       if (!isLeader) {
         return res.status(403).json({ success: false, message: 'Only club leaders can create official outcome reports.' });
       }
-      
+
       const eventExists = club.events && club.events.some(e => e._id.toString() === eventId.toString());
       if (!eventExists) {
         return res.status(400).json({ success: false, message: 'Event not found in this club.' });
@@ -122,7 +201,7 @@ router.post('/club/:clubId', protect, upload.single('file'), async (req, res) =>
 
     // Determine initial status securely
     let initialStatus = isLeader ? 'PENDING_REVIEW' : 'PENDING_MANAGER';
-    
+
     if (eventId) {
       // New evidence workflow MUST start as DRAFT
       initialStatus = 'DRAFT';
@@ -180,11 +259,7 @@ router.get('/club/:clubId/pending-manager', protect, async (req, res) => {
     const club = await Club.findById(req.params.clubId);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
 
-    const isLeader = (club.leadership?.president?.toString() === req.user._id.toString()) || 
-                     req.user.isAdmin || 
-                     req.user.role === 'clubs_coordinator' || 
-                     req.user.role === 'admin' || 
-                     req.user.role === 'president';
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
     if (!isLeader) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const reports = await ActivityReport.find({ club: req.params.clubId, status: 'PENDING_MANAGER' })
@@ -209,12 +284,7 @@ router.get('/club/:clubId', protect, async (req, res) => {
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
 
     // Check if user is leader or admin/coordinator
-    const isLeader = (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president' ||
-      req.user.role === 'clubs_coordinator' ||
-      req.user.role === 'admin' ||
-      req.user.isAdmin;
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
 
     let query = { club: req.params.clubId };
 
@@ -285,12 +355,8 @@ router.patch('/:id/review', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = req.user.isAdmin || req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
-    const isLeader = club && (
-      (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president'
-    );
+    const isCoordinator = isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
       return res.status(403).json({ success: false, message: 'Not authorized to review this report' });
@@ -328,12 +394,8 @@ router.put('/:id/approve', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = req.user.isAdmin || req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
-    const isLeader = club && (
-      (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president'
-    );
+    const isCoordinator = isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
       return res.status(403).json({ success: false, message: 'Not authorized to approve this report' });
@@ -369,12 +431,8 @@ router.put('/:id/return', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = req.user.isAdmin || req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
-    const isLeader = club && (
-      (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president'
-    );
+    const isCoordinator = isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
       return res.status(403).json({ success: false, message: 'Not authorized to return this report' });
@@ -429,9 +487,7 @@ router.patch('/:id', protect, upload.single('file'), async (req, res) => {
     if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
 
     const club = report.club;
-    const isLeader = (club.leadership?.president?.toString() === req.user._id?.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id?.toString()) ||
-      req.user.role === 'president' || req.user.role === 'clubs_coordinator' || req.user.isAdmin;
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
 
     if (!isLeader) {
       return res.status(403).json({ success: false, message: 'Only club leaders can edit this report' });
@@ -504,9 +560,7 @@ router.patch('/:id/submit', protect, async (req, res) => {
     if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
 
     const club = report.club;
-    const isLeader = (club.leadership?.president?.toString() === req.user._id?.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id?.toString()) ||
-      req.user.role === 'president' || req.user.role === 'clubs_coordinator' || req.user.isAdmin;
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
 
     if (!isLeader) {
       return res.status(403).json({ success: false, message: 'Only club leaders can submit this report' });
@@ -537,12 +591,8 @@ router.delete('/:id', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = req.user.isAdmin || req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
-    const isLeader = club && (
-      (club.leadership?.president?.toString() === req.user._id?.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id?.toString()) ||
-      req.user.role === 'president'
-    );
+    const isCoordinator = isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
       return res.status(403).json({ success: false, message: 'Not authorized to delete this report' });

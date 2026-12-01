@@ -3,7 +3,7 @@ const router = express.Router();
 const Resource = require('../models/Resource');
 const Reservation = require('../models/Reservation');
 const Club = require('../models/Club');
-const { protect, adminOnly } = require('../middleware/auth');
+const { protect, adminOnly, isElevatedAdmin } = require('../middleware/auth');
 const mongoose = require('mongoose');
 
 // @desc    Create a resource
@@ -44,8 +44,7 @@ router.get('/', protect, async (req, res) => {
   try {
     let query = { isActive: true };
     // Admins can see inactive resources
-    const privilegedRoles = ['admin', 'president', 'council_president', 'council_secretary', 'clubs_coordinator', 'academic_affairs', 'system_admin'];
-    if (req.user.isAdmin || privilegedRoles.includes(req.user.role)) {
+    if (isElevatedAdmin(req.user)) {
       query = {};
     }
 

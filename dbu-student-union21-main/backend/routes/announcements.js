@@ -5,7 +5,7 @@ const Club = require('../models/Club');
 const ClubAnnouncement = require('../models/ClubAnnouncement');
 const Project = require('../models/Project');
 const Task = require('../models/Task');
-const { protect, optionalAuth } = require("../middleware/auth");
+const { protect, optionalAuth, checkIsClubAuthorized } = require("../middleware/auth");
 
 // ---------------------------------------------------------------------------
 // Helper: Check if user is an approved member of the club
@@ -20,34 +20,9 @@ const isApprovedMember = (club, userId) => {
 
 // ---------------------------------------------------------------------------
 // Helper: Check if user is authorized to manage the club (leader or admin)
+// Uses centralized middleware authorization to maintain per-club isolation.
 // ---------------------------------------------------------------------------
-const isClubAuthorized = (club, user) => {
-  if (!user || !club) return false;
-  const userIdStr = (user._id || user.id || '').toString();
-  const getLeaderId = (leader) => {
-    if (!leader) return '';
-    return (leader._id || leader).toString();
-  };
-
-  const isLeader =
-    getLeaderId(club.leadership?.president) === userIdStr ||
-    getLeaderId(club.leadership?.vicePresident) === userIdStr ||
-    getLeaderId(club.leadership?.secretary) === userIdStr ||
-    getLeaderId(club.leadership?.treasurer) === userIdStr;
-
-  const privilegedRoles = ['admin', 'president', 'council_president', 'system_admin', 'clubs_coordinator'];
-  const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-  const isExecutive = user.name && executiveNames.some((name) => user.name.includes(name));
-
-  const isElevated =
-    user.isAdmin === true ||
-    privilegedRoles.includes(user.role) ||
-    user.role === 'admin' ||
-    user.username === 'dbu10101030' ||
-    isExecutive;
-
-  return Boolean(isLeader || isElevated);
-};
+const isClubAuthorized = checkIsClubAuthorized;
 
 // ---------------------------------------------------------------------------
 // Helper: Validate clubId and resolve Club
@@ -102,9 +77,9 @@ router.get('/', optionalAuth, async (req, res) => {
       .lean();
 
     const announcements = announcementsRaw.map(ann => {
-      const hasAcknowledged = ann.acknowledgements?.some(
-        ack => ack.user.toString() === req.user._id.toString()
-      );
+      const hasAcknowledged = req.user?._id
+        ? ann.acknowledgements?.some(ack => ack.user.toString() === req.user._id.toString())
+        : false;
       const payload = {
         ...ann,
         hasAcknowledged

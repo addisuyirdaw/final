@@ -106,7 +106,7 @@ router.post('/', optionalAuth, async (req, res) => {
           status: { $in: ['Pending Review', 'Under Review', 'Additional Information Requested'] }
         },
         {
-          'proposer.studentId': { $regex: new RegExp(`^${studentId}$`, 'i') },
+          'proposer.studentId': { $regex: new RegExp(`^${studentId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
           'proposedClub.name': { $regex: new RegExp(`^${clubName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
         }
       ]

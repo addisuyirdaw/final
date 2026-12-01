@@ -1,36 +1,43 @@
 const nodemailer = require("nodemailer");
 
+const smtpHost = process.env.SMTP_HOST || process.env.EMAIL_HOST || 'smtp.gmail.com';
+const smtpPort = parseInt(process.env.SMTP_PORT || process.env.EMAIL_PORT || '587', 10);
+const smtpPass = process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS;
+
 // Build transporter using explicit SMTP config (supports Gmail App Passwords)
 const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.gmail.com',
-    port: parseInt(process.env.SMTP_PORT || '587', 10),
-    secure: process.env.SMTP_SECURE === 'true', // true for 465, false for other ports
+    host: smtpHost,
+    port: smtpPort,
+    secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465, // true for 465, false for other ports
     auth: {
         user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASSWORD,
+        pass: smtpPass,
     },
     tls: {
-        rejectUnauthorized: false, // allow self-signed certs in dev
+        rejectUnauthorized: process.env.NODE_ENV === 'production',
     },
     connectionTimeout: 5000,
     greetingTimeout: 5000,
     socketTimeout: 5000,
 });
 
-// Verify SMTP connection on startup
-transporter.verify((error, success) => {
-    if (error) {
-        console.error('❌ SMTP Connection FAILED:', error.message);
-        console.error('   Check EMAIL_USER, EMAIL_PASSWORD, SMTP_HOST, SMTP_PORT in .env');
-    } else {
-        console.log('✅ SMTP Server is ready to send emails');
-    }
-});
+// Verify SMTP connection on startup (skip in automated test environment)
+if (process.env.NODE_ENV !== 'test') {
+    transporter.verify((error) => {
+        if (error) {
+            console.error('❌ SMTP Connection FAILED:', error.message);
+            console.error('   Check EMAIL_USER, EMAIL_PASS/EMAIL_PASSWORD, SMTP_HOST/EMAIL_HOST, SMTP_PORT/EMAIL_PORT in .env');
+        } else {
+            console.log('✅ SMTP Server is ready to send emails');
+        }
+    });
+}
 
 const sendEmail = async (options) => {
     try {
-        if (!process.env.EMAIL_USER || !process.env.EMAIL_PASSWORD) {
-            throw new Error("SMTP credentials (EMAIL_USER/EMAIL_PASSWORD) are not configured. Cannot send email.");
+        const currentPass = process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS;
+        if (!process.env.EMAIL_USER || !currentPass) {
+            throw new Error("SMTP credentials (EMAIL_USER/EMAIL_PASS) are not configured. Cannot send email.");
         }
         const info = await transporter.sendMail({
             from: `"DBU Student Council" <${process.env.EMAIL_USER}>`,

@@ -99,7 +99,7 @@ export function PresidentPage() {
   const isClubUser =
     user &&
     (!allowedUsernames.includes(userIdentifier) && (
-      (user.role === "president" || user.role === "council_president") ||
+      (user.role === "president" && user.isAdmin !== true) ||
       user.role === "club_admin" ||
       user.role === "clubs_coordinator" ||
       user.role === "club_coordinator" ||
@@ -110,9 +110,7 @@ export function PresidentPage() {
       user.role === "club_rep" ||
       Boolean(user.clubId) ||
       Boolean(user.club) ||
-      user.username === "dbu10101040" ||
-      Boolean(user.name && user.name.toLowerCase().includes("yirga")) ||
-      Boolean(user.username && user.username.toLowerCase().includes("yirga"))
+      userIdentifier === "dbu10101040"
     ));
 
   const isAuthorizedOfficial = (isDedicatedPresident || isDedicatedSuperAdmin || isElectoralCommittee) && !isClubUser;

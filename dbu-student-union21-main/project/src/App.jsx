@@ -14,6 +14,10 @@ import { Home } from "./components/Pages/Home";
 import { MaintenanceHome } from "./components/Pages/MaintenanceHome";
 import { IS_MAINTENANCE_MODE } from "./config/maintenance";
 import { Clubs } from "./components/Pages/Clubs";
+import { ClubProfilePage } from "./components/Clubs/ClubProfilePage";
+import { ClubManagePage } from "./components/Clubs/Manage/ClubManagePage";
+import { MyClubsPage } from "./components/Clubs/MyClubsPage";
+import { NotificationsPage } from "./components/Pages/NotificationsPage";
 import { Elections } from "./components/Pages/Elections";
 import { Services } from "./components/Pages/Services";
 import { Latest } from "./components/Pages/Latest";
@@ -148,8 +152,56 @@ function AppContent() {
             element={IS_MAINTENANCE_MODE ? <Navigate to="/" replace /> : <Clubs />}
           />
           <Route
+            path="/clubs/:id/manage/:section"
+            element={
+              IS_MAINTENANCE_MODE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <ProtectedRoute>
+                  <ClubManagePage />
+                </ProtectedRoute>
+              )
+            }
+          />
+          <Route
+            path="/clubs/:id/manage"
+            element={
+              IS_MAINTENANCE_MODE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <ProtectedRoute>
+                  <ClubManagePage />
+                </ProtectedRoute>
+              )
+            }
+          />
+          <Route
             path="/clubs/:id"
-            element={IS_MAINTENANCE_MODE ? <Navigate to="/" replace /> : <Clubs />}
+            element={IS_MAINTENANCE_MODE ? <Navigate to="/" replace /> : <ClubProfilePage />}
+          />
+          <Route
+            path="/my-clubs"
+            element={
+              IS_MAINTENANCE_MODE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <ProtectedRoute>
+                  <MyClubsPage />
+                </ProtectedRoute>
+              )
+            }
+          />
+          <Route
+            path="/notifications"
+            element={
+              IS_MAINTENANCE_MODE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <ProtectedRoute>
+                  <NotificationsPage />
+                </ProtectedRoute>
+              )
+            }
           />
           <Route
             path="/events"

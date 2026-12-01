@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate, useParams, Link } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import { Users, Calendar, Award, Search, Filter, Plus, MapPin, Mail, Phone, Globe, Trash2, Edit, FileText, CheckCircle, XCircle, AlertCircle, AlertTriangle, Loader, MoreVertical, UserMinus, Download, Upload, BookOpen, X, DollarSign, Sparkles, Send, ExternalLink } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "../../contexts/AuthContext";
@@ -20,6 +20,8 @@ import { NewClubProposalModal } from "../ClubProposals/NewClubProposalModal";
 import { ProposalSuccessModal } from "../ClubProposals/ProposalSuccessModal";
 import { ProposalStatusLookupModal } from "../ClubProposals/ProposalStatusLookupModal";
 import { AdminClubProposalsModal } from "../ClubProposals/AdminClubProposalsModal";
+import { ClubDirectory } from "../Clubs/ClubDirectory";
+import { CLUB_CAMPUSES, isAuthorizedClubManager } from "../../utils/clubHelpers";
 
 const DEFAULT_LOGOS = {
   "Book Club": bookingLogo,
@@ -1976,13 +1978,16 @@ export function Clubs() {
   const navigate = useNavigate();
   const isAcademicAdmin = user?.role === 'academic_affairs';
   const isCoordinator = user?.role === 'clubs_coordinator' || user?.role === 'admin';
-  const loginMatch = user?.role === 'admin' || user?.username === 'dbu101010ro' || user?.username === 'dbu10101020';
+  const loginMatch = user?.isAdmin === true || user?.role === 'admin' || user?.role === 'system_admin' || user?.username === 'dbu10101020';
   // isLeader is derived from the currently open club details — safe to use in render
   const { markAsSeen } = useNotifications();
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [selectedCampus, setSelectedCampus] = useState("All Campuses");
+  const [sortBy, setSortBy] = useState("name");
   const [searchTerm, setSearchTerm] = useState("");
-  const [clubs, setClubs] = useState(FALLBACK_DBU_CLUBS);
-  const [loading, setLoading] = useState(false);
+  const [clubs, setClubs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [directoryError, setDirectoryError] = useState(null);
   const [showNewClubForm, setShowNewClubForm] = useState(false);
   const [activeCertificateData, setActiveCertificateData] = useState(null);
   const [missingAmharicNamePrompt, setMissingAmharicNamePrompt] = useState(null);
@@ -1993,6 +1998,7 @@ export function Clubs() {
   const [newClub, setNewClub] = useState({
     name: "",
     category: "Academic",
+    campus: "Main Campus",
     description: "",
     imageFile: null,
     imagePreview: "",
@@ -2513,15 +2519,15 @@ export function Clubs() {
 
   const handleDownloadCertificate = async (customData) => {
     const data = customData || eligibleData;
-    // DEMO BYPASS: Club Rep (10175692) and Global Admin (10101040) always get a certificate.
-    const isDemoPrivileged =
-      user?.username === 'dbu10175692' ||
+    const isPrivilegedIssuer =
+      user?.isAdmin === true ||
       user?.role === 'admin' ||
+      user?.role === 'system_admin' ||
       user?.role === 'clubs_coordinator' ||
       user?.role === 'clubAdmin' ||
       user?.role === 'club_admin';
     if (!data) return;
-    if (!isDemoPrivileged && !data.eligible) return;
+    if (!isPrivilegedIssuer && !data.eligible) return;
 
     const userId = (customData && customData.userId) ? customData.userId : (user?._id || user?.id || "");
     const isRep = data.isRepresentative || data.role === 'president';
@@ -2960,6 +2966,19 @@ export function Clubs() {
   ];
 
   const { id: urlClubId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const manageClubIdParam = searchParams.get("manage");
+  const queryParamQ = searchParams.get("q");
+  const queryParamCategory = searchParams.get("category");
+
+  useEffect(() => {
+    if (queryParamQ !== null) {
+      setSearchTerm(queryParamQ);
+    }
+    if (queryParamCategory) {
+      setSelectedCategory(queryParamCategory);
+    }
+  }, [queryParamQ, queryParamCategory]);
 
   // ── Fetch templates once on mount and when user session is loaded ──────────
   const fetchTemplates = async () => {
@@ -3050,7 +3069,7 @@ export function Clubs() {
       if (isCoordinator) {
         fetchCertRules();
       }
-      if (isCoordinator || user.isAdmin || user.role === 'president') {
+      if (isCoordinator || user.isAdmin) {
         apiService.getClubProposals({ limit: 1 })
           .then((res) => {
             if (res?.counts?.pending !== undefined) {
@@ -3119,13 +3138,14 @@ export function Clubs() {
   }, [checkInTimeLeft, selectedClubDetails?._id, selectedClubDetails?.id]);
 
   useEffect(() => {
-    if (urlClubId && clubs.length > 0) {
-      const matchedClub = clubs.find(c => String(c._id || c.id) === String(urlClubId));
-      if (matchedClub) {
-        handleViewPublicOverview(matchedClub);
-      }
+    if (manageClubIdParam) {
+      navigate(`/clubs/${manageClubIdParam}/manage`, { replace: true });
+      return;
     }
-  }, [urlClubId, clubs]);
+    if (urlClubId) {
+      navigate(`/clubs/${urlClubId}`, { replace: true });
+    }
+  }, [manageClubIdParam, urlClubId, navigate]);
 
   const handleViewPublicOverview = async (club) => {
     try {
@@ -3156,7 +3176,9 @@ export function Clubs() {
 
   const fetchClubs = async () => {
     try {
-      const response = await apiService.getClubs();
+      setLoading(true);
+      setDirectoryError(null);
+      const response = await apiService.getClubs({ limit: 50 });
 
       // Handle different response structures
       let clubsData = [];
@@ -3170,18 +3192,16 @@ export function Clubs() {
         clubsData = response.clubs;
       }
 
-      if (clubsData && clubsData.length > 0) {
-        // Sort clubs alphabetically by name
-        const sortedClubs = [...clubsData].sort((a, b) => {
-          const nameA = (a.name || "").toLowerCase();
-          const nameB = (b.name || "").toLowerCase();
-          return nameA.localeCompare(nameB);
-        });
-        setClubs(sortedClubs);
-      }
+      const sortedClubs = [...(clubsData || [])].sort((a, b) => {
+        const nameA = (a.name || "").toLowerCase();
+        const nameB = (b.name || "").toLowerCase();
+        return nameA.localeCompare(nameB);
+      });
+      setClubs(sortedClubs);
     } catch (error) {
-      console.warn("Backend API unavailable, using offline fallback clubs:", error?.message || error);
-      setClubs(FALLBACK_DBU_CLUBS);
+      console.error("Failed to fetch clubs:", error?.message || error);
+      setDirectoryError(error?.message || "Unable to load student clubs right now. Please try again.");
+      setClubs([]);
     } finally {
       setLoading(false);
     }
@@ -4132,6 +4152,7 @@ export function Clubs() {
     setNewClub({
       name: club.name,
       category: club.category,
+      campus: club.campus || "Main Campus",
       description: club.description,
       imageFile: null,
       imagePreview: club.image,
@@ -4167,6 +4188,7 @@ export function Clubs() {
         name: newClub.name.trim(),
         description: newClub.description.trim(),
         category: newClub.category,
+        campus: newClub.campus || "Main Campus",
         founded: new Date().getFullYear().toString(),
         image: newClub.imagePreview || "",
         contactEmail: newClub.contactEmail.trim(),
@@ -4194,6 +4216,7 @@ export function Clubs() {
       setNewClub({
         name: "",
         category: "Academic",
+        campus: "Main Campus",
         description: "",
         imageFile: null,
         imagePreview: "",
@@ -4215,44 +4238,13 @@ export function Clubs() {
   };
 
   const handleViewMembers = async (club) => {
-    const userId = user?._id || user?.id;
-    const isLeader = userId && (String(club?.leadership?.president?._id || club?.leadership?.president) === String(userId));
-    // Coordinators, admins, and club leaders can view the manage panel
-    if (!user?.isAdmin && !isCoordinator && !isLeader) {
-      toast.error("Only administrators, coordinators, or club leaders can manage members");
+    const canManage = isAuthorizedClubManager(club, user) || isCoordinator;
+    if (!canManage) {
+      toast.error("Only administrators, coordinators, or club leaders of this club can manage members");
       return;
     }
-
-    try {
-      const clubId = club._id || club.id;
-      if (typeof clubId === 'string' && clubId.startsWith('fallback-')) {
-        setSelectedClub(club);
-        setSelectedClubDetails(club);
-        setActiveWorkspaceTab('overview');
-        setShowClubDetails(true);
-        return;
-      }
-      const detailedClub = await apiService.getClub(clubId);
-      
-      if (!detailedClub) {
-        toast.error("Club details not found");
-        return;
-      }
-
-      setSelectedClub(club);
-      setSelectedClubDetails(detailedClub);
-      setActiveWorkspaceTab('overview');
-      setShowClubDetails(true);
-    } catch (error) {
-      console.error("Failed to fetch club details:", error);
-      toast.error("Failed to load member list");
-      // Fallback to basic data if details fetch fails
-      if (club) {
-        setSelectedClubDetails(club);
-        setActiveWorkspaceTab('overview');
-        setShowClubDetails(true);
-      }
-    }
+    const clubId = club._id || club.id;
+    navigate(`/clubs/${clubId}/manage`);
   };
 
   const handleRestrictMember = async (clubId, memberId, currentStatus, memberName) => {
@@ -4424,202 +4416,63 @@ export function Clubs() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <section className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white py-10 sm:py-14">
-        <div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="text-center">
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mb-4">
-              Student Clubs & Organizations
-            </h1>
-            {!loading && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm px-4 py-1.5 rounded-full mb-4 border border-white/30 text-xs sm:text-sm">
-                <Award className="w-4 h-4 text-amber-300" />
-                <span className="font-semibold">{clubs.length} Officially Active Clubs</span>
-              </motion.div>
-            )}
-            <p className="text-base sm:text-lg text-blue-100 max-w-2xl mx-auto leading-relaxed">
-              Explore extracurricular opportunities, build leadership skills, and connect with peers. Select a club below to apply for membership.
-            </p>
-            <div className="mt-5 flex justify-center">
-              <a
-                href="#directory"
-                className="inline-flex items-center gap-2 bg-white text-blue-700 font-bold px-6 py-2.5 rounded-xl shadow-md hover:bg-blue-50 transition transform hover:-translate-y-0.5 text-sm">
-                <span>Browse Clubs & Register</span>
-                <span>↓</span>
-              </a>
-            </div>
-          </motion.div>
-        </div>
-      </section>
+    <div className="min-h-screen bg-slate-50">
+      <ClubDirectory
+        clubs={clubs}
+        loading={loading}
+        error={directoryError}
+        onRetry={fetchClubs}
+        user={user}
+        searchTerm={searchTerm}
+        onSearchChange={setSearchTerm}
+        selectedCategory={selectedCategory}
+        onCategoryChange={setSelectedCategory}
+        selectedCampus={selectedCampus}
+        onCampusChange={setSelectedCampus}
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        onOpenNewProposal={() => setShowNewProposalModal(true)}
+        onOpenProposalLookup={() => {
+          setInitialLookupReferenceId("");
+          setShowStatusLookupModal(true);
+        }}
+        showAdminControls={Boolean(user && ((user.isAdmin && !isAcademicAdmin) || isCoordinator))}
+        pendingProposalsCount={pendingProposalsCount}
+        onOpenCreateClub={() => {
+          if (showNewClubForm && isEditing) {
+            setIsEditing(false);
+            setEditingClubId(null);
+          }
+          setShowNewClubForm(!showNewClubForm);
+        }}
+        onOpenAdminProposals={() => setShowAdminProposalsModal(true)}
+        onOpenAdminReports={fetchPendingReports}
+      />
 
-      <div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div id="directory" className="scroll-mt-6"></div>
-        {/* High-level Non-Sensitive Overview Summary for All Visitors */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-              <Users className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Clubs</p>
-              <p className="text-xl font-black text-slate-900">{clubs.length}</p>
-              <p className="text-xs text-emerald-600 font-medium">Officially Recognized</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-              <Award className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Certificates</p>
-              <p className="text-xl font-black text-slate-900">Digital Verified</p>
-              <p className="text-xs text-indigo-600 font-medium">Co-Curricular Credit</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
-              <Calendar className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Student Activities</p>
-              <p className="text-xl font-black text-slate-900">Year-Round</p>
-              <p className="text-xs text-purple-600 font-medium">Workshops & Events</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-              <CheckCircle className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Governance</p>
-              <p className="text-xl font-black text-slate-900">Student Union</p>
-              <p className="text-xs text-amber-600 font-medium">Oversight & Guidance</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Have an Idea for a New Club? - Student Initiative Callout */}
-        <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-indigo-500/20 mb-8 overflow-hidden relative">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-            <div className="max-w-2xl space-y-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-400 text-slate-950 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" />
-                Student Initiative
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                Have an Idea for a New Club?
-              </h2>
-              <p className="text-sm sm:text-base text-indigo-100 leading-relaxed">
-                Have an idea for a student organization that does not exist at DBU yet? Submit your proposal for review and help create new opportunities for students.
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto shrink-0">
-              <button
-                onClick={() => setShowNewProposalModal(true)}
-                className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold px-6 py-3 rounded-xl shadow-lg transition transform hover:-translate-y-0.5 text-sm sm:text-base"
-              >
-                <span>Propose a New Club</span>
-                <span>→</span>
-              </button>
-              <button
-                onClick={() => {
-                  setInitialLookupReferenceId("");
-                  setShowStatusLookupModal(true);
-                }}
-                className="inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 text-white font-semibold px-4 py-3 rounded-xl border border-white/20 transition text-sm"
-              >
-                <span>Check Proposal Status</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Admin Controls */}
-        {((user?.isAdmin && !isAcademicAdmin) || isEditing) && (
-          <div className="mb-8 bg-white rounded-xl p-6 shadow-sm">
+      <div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
+        {/* Admin Create / Edit Club Form (Collapsible, hidden from ordinary students) */}
+        {((user?.isAdmin && !isAcademicAdmin) || isEditing) && showNewClubForm && (
+          <div className="mb-8 bg-white rounded-xl p-6 border border-slate-200 shadow-xs">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-gray-900">
-                {isEditing ? "Edit Club" : "Admin Controls"}
+                {isEditing ? "Edit Club" : "Create New Club"}
               </h2>
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => {
-                    if (showNewClubForm && isEditing) {
-                      setIsEditing(false);
-                      setEditingClubId(null);
-                      setNewClub({
-                        name: "",
-                        category: "Academic",
-                        description: "",
-                        imageFile: null,
-                        imagePreview: "",
-                        contactEmail: "",
-                        contactPhone: "",
-                        website: "",
-                        officeLocation: "",
-                        meetingSchedule: "",
-                        requirements: "",
-                      });
-                    }
-                    setShowNewClubForm(!showNewClubForm);
-                  }}
-                  className={`${isEditing ? "bg-amber-600 hover:bg-amber-700" : "bg-blue-600 hover:bg-blue-700"} text-white px-4 py-2 rounded-lg transition-colors flex items-center`}>
-                  {isEditing ? (
-                    <>
-                      <Edit className="w-4 h-4 mr-2" />
-                      Cancel Edit
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-4 h-4 mr-2" />
-                      Create New Club
-                    </>
-                  )}
-                </button>
-                {(isCoordinator || user?.isAdmin) && (
-                  <>
-                    <button
-                      onClick={() => setShowAdminProposalsModal(true)}
-                      className="relative bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg transition-colors flex items-center font-bold text-sm shadow-xs"
-                    >
-                      <Sparkles className="w-4 h-4 mr-2" />
-                      Review Proposals
-                      {pendingProposalsCount > 0 && (
-                        <span className="absolute -top-2 -right-2 bg-amber-500 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center font-bold animate-pulse shadow-md">
-                          {pendingProposalsCount}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      onClick={fetchPendingReports}
-                      className="relative bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg transition-colors flex items-center">
-                      <FileText className="w-4 h-4 mr-2" />
-                      Review Reports
-                      {(pendingReports || []).length > 0 && (
-                        <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center animate-pulse">
-                          {(pendingReports || []).length}
-                        </span>
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  setEditingClubId(null);
+                  setShowNewClubForm(false);
+                }}
+                className="text-sm font-medium text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50"
+              >
+                Close
+              </button>
             </div>
 
             {showNewClubForm && (
               <form onSubmit={handleCreateClub} className="mt-6 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Club Name *
@@ -4646,9 +4499,27 @@ export function Clubs() {
                         setNewClub({ ...newClub, category: e.target.value })
                       }
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
-                      {categories.filter((cat) => cat !== "All").map((cat) => (
+                      {categories.filter((cat) => cat !== "All" && cat !== "Joined").map((cat) => (
                         <option key={cat} value={cat}>
                           {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Campus
+                    </label>
+                    <select
+                      value={newClub.campus || "Main Campus"}
+                      onChange={(e) =>
+                        setNewClub({ ...newClub, campus: e.target.value })
+                      }
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                      {CLUB_CAMPUSES.map((campusName) => (
+                        <option key={campusName} value={campusName}>
+                          {campusName}
                         </option>
                       ))}
                     </select>
@@ -4817,453 +4688,6 @@ export function Clubs() {
                   </button>
                 </div>
               </form>
-            )}
-          </div>
-        )}
-
-        {/* Search and Filter */}
-        <div className="mb-8 lg:mb-12">
-          {/* Search Bar */}
-          <div className="relative mb-6">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
-              type="text"
-              placeholder="Search clubs..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
-
-          {/* Category Filter */}
-          <div className="flex items-center gap-2 mb-6">
-            <Filter className="w-5 h-5 text-gray-500" />
-            <span className="text-gray-700 font-medium">Filter by category:</span>
-          </div>
-
-          <div className="flex flex-wrap gap-3">
-            {categories.map((category) => (
-              <button
-                key={category}
-                onClick={() => setSelectedCategory(category)}
-                className={`px-4 py-2 rounded-full font-medium transition-colors ${selectedCategory === category
-                  ? "bg-blue-600 text-white"
-                  : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-                  }`}>
-                {category}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Results Count */}
-        {!loading && (
-          <div className="mb-6">
-            <p className="text-gray-600">
-              Showing {filteredClubs.length} of {clubs.length} clubs
-              {selectedCategory !== "All" && ` in ${selectedCategory}`}
-              {searchTerm && ` matching "${searchTerm}"`}
-            </p>
-          </div>
-        )}
-
-        {/* Clubs Grid */}
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4 mb-14">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <div key={n} className="bg-white rounded-xl overflow-hidden border border-gray-100 shadow-sm animate-pulse">
-                <div className="w-full h-32 bg-gray-200"></div>
-                <div className="p-3.5 space-y-2.5">
-                  <div className="flex justify-between">
-                    <div className="h-4 bg-gray-200 rounded w-1/2"></div>
-                    <div className="h-3 bg-gray-100 rounded w-1/4"></div>
-                  </div>
-                  <div className="h-3 bg-gray-100 rounded w-full"></div>
-                  <div className="h-3 bg-gray-100 rounded w-3/4"></div>
-                  <div className="h-7 bg-gray-200 rounded w-full mt-2"></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4 mb-14">
-            {(filteredClubs || []).length > 0 ? (
-              (filteredClubs || []).map((club, index) => {
-                const userId = user?._id || user?.id;
-                const isUserLoggedIn = Boolean(user && userId);
-                const validUserId = isUserLoggedIn ? String(userId) : null;
-                const isLeader = Boolean(validUserId && (
-                  String(club?.leadership?.president?._id || club?.leadership?.president) === validUserId ||
-                  String(club?.leadership?.vicePresident?._id || club?.leadership?.vicePresident) === validUserId ||
-                  String(club?.leadership?.secretary?._id || club?.leadership?.secretary) === validUserId ||
-                  String(club?.leadership?.treasurer?._id || club?.leadership?.treasurer) === validUserId
-                ));
-                const activeMember = Boolean(isUserLoggedIn && (
-                  (club.userMembershipStatus === 'approved') || 
-                  (Array.isArray(club?.members) && club.members.some(m => m?.user && String(m?.user?._id || m?.user) === validUserId && m?.status === 'approved'))
-                ));
-                const isPendingMember = Boolean(isUserLoggedIn && (
-                  (club.userMembershipStatus === 'pending') || 
-                  (Array.isArray(club?.members) && club.members.some(m => m?.user && String(m?.user?._id || m?.user) === validUserId && m?.status === 'pending'))
-                ));
-                const isRejectedMember = Boolean(isUserLoggedIn && (
-                  (club.userMembershipStatus === 'rejected') || 
-                  (Array.isArray(club?.members) && club.members.some(m => m?.user && String(m?.user?._id || m?.user) === validUserId && m?.status === 'rejected'))
-                ));
-
-                return (
-                  <motion.div
-                  key={club._id || club.id}
-                  initial={{ opacity: 0, y: 15 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(index * 0.04, 0.4) }}
-                  className="bg-white rounded-xl overflow-hidden border border-gray-100 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between group">
-
-                    <div className="relative">
-                      <img
-                        src={getClubImage(club)}
-                        alt={club.name}
-                        className="w-full h-32 object-cover bg-gray-100"
-                      />
-                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                        <span className="bg-blue-600/95 backdrop-blur-xs text-white text-[10px] px-2 py-0.5 rounded-md font-semibold tracking-wide shadow-xs">
-                          {club.category}
-                        </span>
-                        {club.requireApproval === false && (
-                          <span className="bg-emerald-600/95 backdrop-blur-xs text-white text-[10px] px-1.5 py-0.5 rounded-md font-bold tracking-wide shadow-xs flex items-center gap-0.5" title="Auto-approval enabled: Join instantly without waiting">
-                            ⚡ Instant Join
-                          </span>
-                        )}
-                      </div>
-                      {((user?.isAdmin && !isAcademicAdmin) || isLeader) && (
-                        <div className="absolute top-2 right-2 flex space-x-1.5 z-20">
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleEditClub(club); }}
-                            className="bg-amber-500/90 hover:bg-amber-600 text-white px-2 py-0.5 rounded text-[11px] font-medium shadow-xs transition"
-                            title="Edit Club">
-                            Edit
-                          </button>
-                          {user?.isAdmin && !isAcademicAdmin && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleDeleteClub(club._id || club.id); }}
-                              className="bg-red-600/90 hover:bg-red-700 text-white px-2 py-0.5 rounded text-[11px] font-medium shadow-xs transition"
-                              title="Delete Club">
-                              Delete
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Club Rep / Leader Actions */}
-                      {user && (isLeader || user?.role === 'admin' || isCoordinator) && (
-                          <div className="absolute top-2 left-2 flex space-x-1.5 z-10">
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setSelectedClub(club); setShowReportModal(true); }}
-                              className="bg-purple-600 text-white p-1.5 rounded-md hover:bg-purple-700 transition shadow-xs"
-                              title="Submit Report/Document">
-                              <FileText className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                      )}
-                    </div>
-
-                    <div className="p-3.5 relative">
-                      <div className="flex items-start justify-between gap-1 mb-1">
-                        <h3 className="text-sm font-bold text-gray-900 leading-snug line-clamp-1 group-hover:text-blue-600 transition-colors" title={club.name}>
-                          {club.name}
-                        </h3>
-                        <span className="text-gray-400 text-[10px] whitespace-nowrap mt-0.5">
-                          Est. {club.founded}
-                        </span>
-                      </div>
-
-                      <p className="text-gray-500 mb-2.5 text-xs leading-relaxed line-clamp-2 min-h-[32px]">
-                        {club.description}
-                      </p>
-
-                      {/* Contact Info (Compact) */}
-                      {(club.contactEmail || club.contactPhone || club.officeLocation || club.website) && (
-                        <div className="mb-2 p-2 bg-gray-50 rounded-lg text-[11px] space-y-0.5">
-                          {club.officeLocation && (
-                            <div className="flex items-center text-gray-600 truncate">
-                              <MapPin className="w-3 h-3 mr-1 shrink-0 text-gray-400" />
-                              <span className="truncate">{club.officeLocation}</span>
-                            </div>
-                          )}
-                          {club.contactEmail && (
-                            <div className="flex items-center text-gray-600 truncate">
-                              <Mail className="w-3 h-3 mr-1 shrink-0 text-gray-400" />
-                              <span className="truncate">{club.contactEmail}</span>
-                            </div>
-                          )}
-                          {club.website && (
-                            <div className="flex items-center text-gray-600 truncate">
-                              <Globe className="w-3 h-3 mr-1 shrink-0 text-gray-400" />
-                              <a href={club.website} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline truncate">
-                                Website
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Stats */}
-                      <div className="flex items-center justify-between text-[11px] text-gray-400 mb-2.5 pb-2 border-b border-gray-100">
-                        <div className="flex items-center">
-                          <Users className="w-3.5 h-3.5 mr-1 text-gray-400" />
-                          <span>{Array.isArray(club.members) ? club.members.filter(m => m.status === 'approved' || m.status === 'restricted').length : (club.members || 0)} members</span>
-                        </div>
-                        <div className="flex items-center">
-                          <Calendar className="w-3.5 h-3.5 mr-1 text-gray-400" />
-                          <span>{Array.isArray(club.events) ? club.events.length : (club.events || 0)} events</span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            onClick={() => {
-                              if ((user?.isAdmin && !isAcademicAdmin) || isLeader || isCoordinator) {
-                                handleViewMembers(club);
-                              } else {
-                                if (activeMember) {
-                                  toast.success("You are already an active member of this club!");
-                                  return;
-                                }
-                                if (isPendingMember) {
-                                  toast.error("Your join application is already pending review.");
-                                  return;
-                                }
-                                handleJoinClub(club);
-                              }
-                            }}
-                            className={`py-1.5 px-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1 text-xs ${((user?.isAdmin && !isAcademicAdmin) || isLeader || isCoordinator)
-                              ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                              : activeMember
-                                ? "bg-emerald-500 text-white cursor-default"
-                                : isPendingMember
-                                  ? "bg-amber-500 text-white cursor-default"
-                                  : isRejectedMember
-                                    ? "bg-rose-500 text-white cursor-default"
-                                    : "bg-blue-600 hover:bg-blue-700 text-white"
-                            }`}
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            <span className="truncate">
-                              {((user?.isAdmin && !isAcademicAdmin) || isLeader || isCoordinator)
-                                ? "Manage"
-                                : isUserLoggedIn
-                                  ? activeMember
-                                    ? "Joined"
-                                    : isPendingMember
-                                      ? "Pending"
-                                      : isRejectedMember
-                                        ? "Rejected"
-                                        : "Join"
-                                  : "Join"}
-                            </span>
-                          </button>
-
-                          <button
-                            onClick={() => {
-                              navigate(`/clubs/${club._id || club.id}`);
-                            }}
-                            className="py-1.5 px-2 rounded-lg font-semibold bg-white text-blue-600 border border-blue-200 hover:bg-blue-50 hover:border-blue-300 transition flex items-center justify-center gap-1 text-xs shadow-xs"
-                          >
-                            <span>Read More</span>
-                            <span>→</span>
-                          </button>
-                        </div>
-
-                        {/* Official Telegram Group Button - ONLY for Approved Rotaract Members */}
-                        {activeMember && isRotaractClub(club) && (
-                          <a
-                            href="https://t.me/+UG0nguXE1KphZTg0"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-2 w-full py-2 px-3 rounded-xl font-bold bg-[#0088cc] hover:bg-[#0077b5] text-white transition-all flex items-center justify-center gap-2 text-xs shadow-md"
-                          >
-                            <Send className="w-3.5 h-3.5 -translate-x-0.5" />
-                            <span className="truncate">Join Official Telegram Group</span>
-                            <ExternalLink className="w-3 h-3 flex-shrink-0 opacity-80" />
-                          </a>
-                        )}
-
-                        {(!loginMatch && (activeMember || isCoordinator || userId && (String(club?.leadership?.president?._id || club?.leadership?.president) === String(userId))) ||
-                         (!loginMatch && !isLeader && !user?.isAdmin && user?.username !== 'dbu10101030') ||
-                         (!loginMatch && isLeader)) && (
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {!loginMatch && (activeMember || isCoordinator || userId && (String(club?.leadership?.president?._id || club?.leadership?.president) === String(userId))) && (
-                              <button
-                                onClick={() => fetchClubReports(club._id || club.id)}
-                                className="py-1 px-2 rounded-lg font-medium bg-white text-gray-700 border border-gray-200 hover:border-blue-200 hover:text-blue-600 transition flex items-center justify-center gap-1 text-[11px]">
-                                <FileText className="w-3 h-3 text-gray-500" />
-                                <span className="truncate">Reports</span>
-                              </button>
-                            )}
-                            {!loginMatch && !isLeader && !user?.isAdmin && user?.username !== 'dbu10101030' && (
-                              <button
-                                onClick={() => {
-                                  setSelectedClub(club);
-                                  setShowAskModal(true);
-                                }}
-                                className="py-1 px-2 rounded-lg font-medium bg-white text-indigo-700 border border-indigo-200 hover:border-indigo-300 hover:bg-indigo-50 transition flex items-center justify-center gap-1 text-[11px]">
-                                <Mail className="w-3 h-3 text-indigo-500" />
-                                <span className="truncate">Ask Rep</span>
-                              </button>
-                            )}
-                            {!loginMatch && isLeader && (
-                              <button
-                                onClick={() => {
-                                  setSelectedClub(club);
-                                  setReportFormData({
-                                    title: "",
-                                    description: "",
-                                    date: new Date().toISOString().split('T')[0],
-                                    documentUrl: "",
-                                    file: null,
-                                    reportType: "ACTIVITY"
-                                  });
-                                  setShowReportModal(true);
-                                }}
-                                className="py-1 px-2 rounded-lg font-medium bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 transition flex items-center justify-center gap-1 text-[11px]">
-                                <FileText className="w-3 h-3 text-purple-500" />
-                                <span className="truncate">Report</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* ── Expandable Member Transparency Panel ── */}
-                      {(activeMember || (user?.isAdmin && !isAcademicAdmin) || isLeader || isCoordinator) && (
-                        <div className="mt-2.5 border-t border-gray-100 pt-2">
-                          <button
-                            onClick={async (e) => { e.stopPropagation(); await toggleMemberPanel(club._id || club.id); }}
-                            className="w-full flex items-center justify-between text-[11px] font-semibold text-gray-500 hover:text-blue-600 transition-colors py-0.5 px-1 rounded hover:bg-blue-50"
-                          >
-                            <span className="flex items-center gap-1">
-                              <Users className="w-3 h-3 text-gray-400" />
-                              <span>{expandedClubId === (club._id || club.id) ? 'Hide Members' : 'View All Members'}</span>
-                            </span>
-                            <span className="text-gray-400 text-[10px]">{expandedClubId === (club._id || club.id) ? '▲' : '▼'}</span>
-                          </button>
-
-                        {expandedClubId === (club._id || club.id) && (() => {
-                          const detail = expandedClubData[club._id || club.id];
-                          if (!detail) return (
-                            <div className="mt-2 text-center py-4">
-                              <div className="inline-block w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-                            </div>
-                          );
-
-                          const president = detail.leadership?.president;
-                          const vp = detail.leadership?.vicePresident;
-                          const secretary = detail.leadership?.secretary;
-                          const treasurer = detail.leadership?.treasurer;
-
-                          const leadershipRoles = [
-                            { label: 'President', person: president, color: 'bg-indigo-100 text-indigo-700' },
-                            { label: 'Vice President', person: vp, color: 'bg-purple-100 text-purple-700' },
-                            { label: 'Secretary', person: secretary, color: 'bg-teal-100 text-teal-700' },
-                            { label: 'Treasurer', person: treasurer, color: 'bg-amber-100 text-amber-700' },
-                          ].filter(r => r.person);
-
-                          const approvedMembers = Array.isArray(detail.members)
-                            ? detail.members.filter(m => ['approved', 'restricted'].includes(m?.status) && m?.user)
-                            : [];
-
-                          return (
-                            <div className="mt-3 space-y-3">
-                              {/* Leadership Grid */}
-                              {leadershipRoles.length > 0 && (
-                                <div>
-                                  <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Leadership</p>
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    {leadershipRoles.map(r => (
-                                      <div key={r.label} className={`rounded-lg px-2.5 py-2 ${r.color}`}>
-                                        <p className="text-[9px] font-bold uppercase tracking-wider opacity-70">{r.label}</p>
-                                        <p className="text-xs font-bold truncate">{r.person?.name || r.person?.username || '—'}</p>
-                                        {r.person?.username && (
-                                          <p className="text-[9px] opacity-60 truncate">@{r.person.username}</p>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Members Table */}
-                              <div>
-                                <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">
-                                  All Members · <span className="text-blue-500">{approvedMembers.length}</span>
-                                </p>
-                                <div className="max-h-52 overflow-y-auto rounded-xl border border-gray-100">
-                                  <table className="w-full text-xs">
-                                    <thead className="bg-gray-50 sticky top-0">
-                                      <tr>
-                                        <th className="px-2 py-1.5 text-left text-[9px] text-gray-400 font-black uppercase">#</th>
-                                        <th className="px-2 py-1.5 text-left text-[9px] text-gray-400 font-black uppercase">Name</th>
-                                        <th className="px-2 py-1.5 text-left text-[9px] text-gray-400 font-black uppercase">ID</th>
-                                        <th className="px-2 py-1.5 text-left text-[9px] text-gray-400 font-black uppercase">Dept</th>
-                                        <th className="px-2 py-1.5 text-left text-[9px] text-gray-400 font-black uppercase">Yr</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-gray-50">
-                                      {approvedMembers.length === 0 ? (
-                                        <tr><td colSpan="5" className="text-center py-3 text-gray-400 italic">No members yet</td></tr>
-                                      ) : approvedMembers.map((m, idx) => {
-                                        const presId = String(detail.leadership?.president?._id || detail.leadership?.president || '');
-                                        const isPres = presId && String(m.user?._id || m.user) === presId;
-                                        return (
-                                          <tr key={m._id || idx} className={`${isPres ? 'bg-indigo-50/60' : 'hover:bg-gray-50/60'} transition-colors`}>
-                                            <td className="px-2 py-2 text-gray-400 font-mono">{idx + 1}</td>
-                                            <td className="px-2 py-2 font-semibold text-gray-800">
-                                              <div className="flex items-center gap-1">
-                                                {m.fullName || m.user?.name || '—'}
-                                                {isPres && <span className="text-[7px] bg-indigo-600 text-white px-1 py-0.5 rounded font-black uppercase">Rep</span>}
-                                                {m.status === 'restricted' && <span className="text-[7px] bg-orange-500 text-white px-1 py-0.5 rounded font-black uppercase">⚠</span>}
-                                              </div>
-                                            </td>
-                                            <td className="px-2 py-2 text-gray-500 font-mono text-[10px]">{m.user?.username || m.user?.studentId || '—'}</td>
-                                            <td className="px-2 py-2 text-gray-500 truncate max-w-[60px]">{m.department || '—'}</td>
-                                            <td className="px-2 py-2 text-gray-500">{m.year || '—'}</td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-                )
-              })
-            ) : (
-              <div className="col-span-full text-center py-12">
-                <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Search className="w-8 h-8 text-gray-400" />
-                </div>
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                  No clubs found
-                </h3>
-                <p className="text-gray-600 mb-4">
-                  Try adjusting your search terms or category filter
-                </p>
-                <button
-                  onClick={() => {
-                    setSearchTerm("");
-                    setSelectedCategory("All");
-                  }}
-                  className="text-blue-600 hover:text-blue-700 font-medium">
-                  Clear filters
-                </button>
-              </div>
             )}
           </div>
         )}
@@ -5563,2372 +4987,6 @@ export function Clubs() {
             setPendingProposalsCount((prev) => Math.max(0, prev - 1));
           }}
         />
-
-        {/* Club Details Modal for Admin */}
-        {showClubDetails && selectedClubDetails && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-              <div className="p-6">
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-xl font-bold text-gray-900">
-                    {selectedClubDetails?.name || "Club"} - Club Details
-                  </h2>
-                  <button
-                    onClick={() => setShowClubDetails(false)}
-                    className="text-gray-400 hover:text-gray-600">
-                    ✕
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-4 border-b border-gray-200 mb-6 overflow-x-auto pb-2">
-                  {[
-                    { id: 'overview', label: 'Overview' },
-                    ...(user?.isAdmin || isCoordinator || isLeader ? [{ id: 'members', label: 'Club Management' }] : []),
-                    { id: 'projects', label: 'Projects' },
-                    { id: 'events', label: 'Events & Attendance' },
-                    { id: 'announcements', label: 'Announcements' },
-                    { id: 'reports', label: 'Reports & Inbox' },
-                    ...(user?.isAdmin || isCoordinator || isLeader ? [{ id: 'handover', label: 'Leadership Handover' }] : []),
-                    ...(user?.isAdmin || isCoordinator || isLeader ? [{ id: 'renewal', label: 'Annual Renewal' }] : [])
-                  ].map(tab => (
-                    <button
-                      key={tab.id}
-                      onClick={() => {
-                        setActiveWorkspaceTab(tab.id);
-                        // Lazy-load projects when the tab is first opened
-                        if (tab.id === 'projects') {
-                          const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
-                          fetchClubProjects(clubId);
-                        }
-                        // Lazy-load announcements
-                        if (tab.id === 'announcements') {
-                          const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
-                          fetchClubAnnouncements(clubId);
-                        }
-                        // Lazy-load handovers
-                        if (tab.id === 'handover') {
-                          const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
-                          fetchClubHandovers(clubId);
-                        }
-                        // Lazy-load renewals
-                        if (tab.id === 'renewal') {
-                          const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
-                          fetchClubRenewals(clubId);
-                        }
-                      }}
-                      className={`px-4 py-2 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${
-                        activeWorkspaceTab === tab.id
-                          ? 'border-indigo-600 text-indigo-600'
-                          : 'border-transparent text-gray-500 hover:text-gray-700'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {activeWorkspaceTab === 'overview' && (
-                  <>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 mb-3">Club Information</h3>
-                    <div className="space-y-2 text-sm">
-                      <p><span className="font-medium">Category:</span> {selectedClubDetails?.category || "---"}</p>
-                      <p><span className="font-medium">Founded:</span> {selectedClubDetails?.founded || "---"}</p>
-                      <p><span className="font-medium">Total Members:</span> {Array.isArray(selectedClubDetails?.members) ? selectedClubDetails.members.filter(m => m?.status === 'approved' || m?.status === 'restricted').length : 0}</p>
-                      <p><span className="font-medium">Status:</span> {selectedClubDetails?.status || "---"}</p>
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <span className="font-medium">Join Approval:</span>
-                        <span className={`text-xs px-2 py-0.5 rounded-md font-bold ${
-                          selectedClubDetails?.requireApproval === false
-                            ? 'bg-green-100 text-green-800 border border-green-200'
-                            : 'bg-amber-100 text-amber-800 border border-amber-200'
-                        }`}>
-                          {selectedClubDetails?.requireApproval === false ? '⚡ Auto-Approved' : '🛡️ Requires Approval'}
-                        </span>
-                        {(user?.isAdmin || isCoordinator || (String(selectedClubDetails?._id || selectedClubDetails?.id) && String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president) === String(user?._id || user?.id))) && (
-                          <button
-                            onClick={() => handleToggleApproval(selectedClubDetails?._id || selectedClubDetails?.id, selectedClubDetails?.requireApproval)}
-                            className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold underline ml-1"
-                          >
-                            [Switch Mode]
-                          </button>
-                        )}
-                      </div>
-                      {selectedClubDetails?.website && (
-                        <p>
-                          <span className="font-medium">Website:</span>
-                          <a href={selectedClubDetails.website} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline ml-1">
-                            {selectedClubDetails.website}
-                          </a>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <h3 className="font-semibold text-gray-900 mb-3">Contact Information</h3>
-                    <div className="space-y-2 text-sm">
-                      {selectedClubDetails?.contactEmail && (
-                        <p><span className="font-medium">Email:</span> {selectedClubDetails.contactEmail}</p>
-                      )}
-                      {selectedClubDetails?.contactPhone && (
-                        <p><span className="font-medium">Phone:</span> {selectedClubDetails.contactPhone}</p>
-                      )}
-                      {selectedClubDetails?.officeLocation && (
-                        <p><span className="font-medium">Office:</span> {selectedClubDetails.officeLocation}</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mb-6">
-                  <h3 className="font-semibold text-gray-900 mb-3">Description</h3>
-                  <p className="text-gray-600 text-sm leading-relaxed">{selectedClubDetails?.description || "No description available."}</p>
-                </div>
-                  </>
-                )}
-
-                {/* ── Projects Tab ── */}
-                {activeWorkspaceTab === 'projects' && (
-                  <div className="mb-6">
-                    <div className="flex items-center justify-between mb-5">
-                      <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-                        <BookOpen className="w-5 h-5 text-indigo-600" /> Club Projects
-                        <span className="text-xs font-normal text-gray-400 ml-1">({clubProjects.length})</span>
-                      </h3>
-                      {(user?.isAdmin || isCoordinator || isLeader) && (
-                        <button
-                          onClick={() => openProjectForm()}
-                          className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors shadow-sm"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> New Project
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Create / Edit Form */}
-                    {showProjectForm && (
-                      <form onSubmit={handleSaveProject} className="mb-6 p-5 bg-indigo-50 rounded-2xl border border-indigo-100 space-y-4">
-                        <h4 className="font-extrabold text-sm text-indigo-900">{editingProject ? 'Edit Project' : 'New Project'}</h4>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Title *</label>
-                          <input
-                            type="text"
-                            value={projectFormData.title}
-                            onChange={e => setProjectFormData(p => ({ ...p, title: e.target.value }))}
-                            placeholder="e.g. AI Awareness Seminar"
-                            className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white"
-                            required
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Description *</label>
-                          <textarea
-                            value={projectFormData.description}
-                            onChange={e => setProjectFormData(p => ({ ...p, description: e.target.value }))}
-                            placeholder="Briefly describe what this project aims to achieve..."
-                            rows={3}
-                            className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white resize-none"
-                            required
-                          />
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Status</label>
-                            <select
-                              value={projectFormData.status}
-                              onChange={e => setProjectFormData(p => ({ ...p, status: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            >
-                              <option value="planning">Planning</option>
-                              <option value="active">Active</option>
-                              <option value="completed">Completed</option>
-                              <option value="cancelled">Cancelled</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Start Date</label>
-                            <input
-                              type="date"
-                              value={projectFormData.startDate}
-                              onChange={e => setProjectFormData(p => ({ ...p, startDate: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">End Date</label>
-                            <input
-                              type="date"
-                              value={projectFormData.endDate}
-                              onChange={e => setProjectFormData(p => ({ ...p, endDate: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            />
-                          </div>
-                        </div>
-                        <div className="flex gap-3 pt-1">
-                          <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl text-sm font-bold transition-colors">
-                            {editingProject ? 'Save Changes' : 'Create Project'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { setShowProjectForm(false); setEditingProject(null); }}
-                            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-6 py-2 rounded-xl text-sm font-bold transition-colors"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    {/* Project Detail View */}
-                    {selectedProject && !showProjectForm && (
-                      <div className="mb-6 p-5 bg-white rounded-2xl border border-gray-200 shadow-sm">
-                        <div className="flex items-start justify-between mb-4">
-                          <div>
-                            <span className={`inline-block text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full mb-2 ${
-                              selectedProject.status === 'active' ? 'bg-green-100 text-green-800' :
-                              selectedProject.status === 'completed' ? 'bg-blue-100 text-blue-800' :
-                              selectedProject.status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                              'bg-amber-100 text-amber-800'
-                            }`}>{selectedProject.status}</span>
-                            <h4 className="font-extrabold text-lg text-gray-900">{selectedProject.title}</h4>
-                          </div>
-                          <button onClick={() => setSelectedProject(null)} className="text-gray-400 hover:text-gray-600 text-xl font-bold leading-none">✕</button>
-                        </div>
-                        <p className="text-sm text-gray-600 leading-relaxed mb-4">{selectedProject.description}</p>
-                        <div className="grid grid-cols-2 gap-3 text-xs text-gray-500 mb-4">
-                          {selectedProject.startDate && <p><span className="font-semibold text-gray-700">Start:</span> {new Date(selectedProject.startDate).toLocaleDateString()}</p>}
-                          {selectedProject.endDate && <p><span className="font-semibold text-gray-700">End:</span> {new Date(selectedProject.endDate).toLocaleDateString()}</p>}
-                          {selectedProject.owner && <p><span className="font-semibold text-gray-700">Owner:</span> {selectedProject.owner?.name || selectedProject.owner?.username || '—'}</p>}
-                          <p><span className="font-semibold text-gray-700">Members:</span> {selectedProject.members?.length || 0}</p>
-                        </div>
-                        {(user?.isAdmin || isCoordinator || isLeader) && (
-                          <div className="flex gap-2 border-t border-gray-100 pt-4 mb-6">
-                            <button
-                              onClick={() => { openProjectForm(selectedProject); setSelectedProject(null); }}
-                              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-4 py-1.5 rounded-lg text-xs font-bold transition-colors"
-                            >
-                              Edit Project
-                            </button>
-                            <button
-                              onClick={() => handleDeleteProject(selectedProject)}
-                              className="bg-red-50 hover:bg-red-100 text-red-700 px-4 py-1.5 rounded-lg text-xs font-bold transition-colors"
-                            >
-                              Delete Project
-                            </button>
-                          </div>
-                        )}
-
-                        {/* ── Tasks Section (Phase 1B-2) ── */}
-                        <div className="border-t border-gray-200 pt-6 mt-4">
-                          <div className="flex items-center justify-between mb-4">
-                            <h5 className="font-bold text-gray-900 flex items-center gap-2">
-                              Tasks <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full text-xs">{projectTasks.length}</span>
-                            </h5>
-                            {(user?.isAdmin || isCoordinator || isLeader) && (
-                              <button
-                                onClick={() => openTaskForm()}
-                                className="text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-3 py-1.5 rounded-lg font-bold transition-colors"
-                              >
-                                + Add Task
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Task Form */}
-                          {showTaskForm && (
-                            <form onSubmit={handleSaveTask} className="mb-4 p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3">
-                              <h6 className="font-bold text-xs text-gray-700 uppercase">{editingTask ? 'Edit Task' : 'New Task'}</h6>
-                              <div>
-                                <input
-                                  type="text"
-                                  value={taskFormData.title}
-                                  onChange={e => setTaskFormData(p => ({ ...p, title: e.target.value }))}
-                                  placeholder="Task Title *"
-                                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500"
-                                  required
-                                />
-                              </div>
-                              <div>
-                                <textarea
-                                  value={taskFormData.description}
-                                  onChange={e => setTaskFormData(p => ({ ...p, description: e.target.value }))}
-                                  placeholder="Description (optional)"
-                                  rows={2}
-                                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 resize-none"
-                                />
-                              </div>
-                              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                                <div>
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Status</label>
-                                  <select value={taskFormData.status} onChange={e => setTaskFormData(p => ({ ...p, status: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
-                                    <option value="todo">To Do</option>
-                                    <option value="in_progress">In Progress</option>
-                                    <option value="completed">Completed</option>
-                                    <option value="cancelled">Cancelled</option>
-                                  </select>
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Priority</label>
-                                  <select value={taskFormData.priority} onChange={e => setTaskFormData(p => ({ ...p, priority: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
-                                    <option value="low">Low</option>
-                                    <option value="medium">Medium</option>
-                                    <option value="high">High</option>
-                                  </select>
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Due Date</label>
-                                  <input type="date" value={taskFormData.dueDate} onChange={e => setTaskFormData(p => ({ ...p, dueDate: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-2 py-1.5 bg-white" />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Assignee</label>
-                                  <select value={taskFormData.assignee} onChange={e => setTaskFormData(p => ({ ...p, assignee: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
-                                    <option value="">Unassigned</option>
-                                    {selectedClubDetails?.members?.filter(m => m.status === 'approved').map(member => (
-                                      <option key={member.user._id || member.user.id || member.user} value={member.user._id || member.user.id || member.user}>
-                                        {member.fullName} ({member.role})
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              </div>
-                              <div className="flex gap-2 pt-2">
-                                <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors">
-                                  Save Task
-                                </button>
-                                <button type="button" onClick={() => { setShowTaskForm(false); setEditingTask(null); }} className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-1.5 rounded-lg text-xs font-bold transition-colors">
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {/* Task List */}
-                          {!showTaskForm && (
-                            tasksLoading ? (
-                              <div className="text-center py-6 text-gray-400 text-sm">Loading tasks...</div>
-                            ) : projectTasks.length === 0 ? (
-                              <div className="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-xl border border-dashed border-gray-200">No tasks created yet.</div>
-                            ) : (
-                              <div className="space-y-3">
-                                {projectTasks.map(task => {
-                                  const isAssignedToMe = task.assignee && (task.assignee._id === user?._id || task.assignee.id === user?.id || task.assignee === user?._id);
-                                  const canManageTask = user?.isAdmin || isCoordinator || isLeader;
-                                  
-                                  return (
-                                    <div key={task._id || task.id} className="p-4 bg-white border border-gray-200 rounded-xl hover:shadow-sm transition-shadow">
-                                      <div className="flex justify-between items-start mb-2">
-                                        <div className="flex gap-2 items-center">
-                                          {/* Status Update Dropdown for Assignees or Managers */}
-                                          {(canManageTask || isAssignedToMe) ? (
-                                            <select 
-                                              value={task.status}
-                                              onChange={(e) => handleUpdateTaskStatus(task, e.target.value)}
-                                              onClick={e => e.stopPropagation()}
-                                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border focus:outline-none cursor-pointer ${
-                                                task.status === 'completed' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                                task.status === 'in_progress' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                                task.status === 'cancelled' ? 'bg-red-50 text-red-700 border-red-200' :
-                                                'bg-gray-50 text-gray-700 border-gray-200'
-                                              }`}
-                                            >
-                                              <option value="todo">To Do</option>
-                                              <option value="in_progress">In Progress</option>
-                                              <option value="completed">Completed</option>
-                                              <option value="cancelled">Cancelled</option>
-                                            </select>
-                                          ) : (
-                                            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
-                                              task.status === 'completed' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                              task.status === 'in_progress' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                              task.status === 'cancelled' ? 'bg-red-50 text-red-700 border-red-200' :
-                                              'bg-gray-50 text-gray-700 border-gray-200'
-                                            }`}>
-                                              {task.status.replace('_', ' ')}
-                                            </span>
-                                          )}
-                                          
-                                          <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
-                                            task.priority === 'high' ? 'text-red-600 bg-red-50' :
-                                            task.priority === 'medium' ? 'text-amber-600 bg-amber-50' :
-                                            'text-gray-500 bg-gray-50'
-                                          }`}>
-                                            {task.priority}
-                                          </span>
-                                        </div>
-                                        {canManageTask && (
-                                          <div className="flex gap-1">
-                                            <button onClick={() => openTaskForm(task)} className="text-gray-400 hover:text-indigo-600 p-1"><Edit className="w-3.5 h-3.5" /></button>
-                                            <button onClick={() => handleDeleteTask(task)} className="text-gray-400 hover:text-red-600 p-1"><Trash2 className="w-3.5 h-3.5" /></button>
-                                          </div>
-                                        )}
-                                      </div>
-                                      <h6 className="font-bold text-sm text-gray-900 mb-1">{task.title}</h6>
-                                      {task.description && <p className="text-xs text-gray-500 mb-3">{task.description}</p>}
-                                      
-                                      <div className="flex items-center justify-between text-[10px] text-gray-400 mt-2 pt-2 border-t border-gray-100">
-                                        <div className="flex items-center gap-1">
-                                          <Users className="w-3 h-3" /> 
-                                          {task.assignee ? (task.assignee.name || task.assignee.username || 'Assigned') : 'Unassigned'}
-                                          {isAssignedToMe && <span className="ml-1 text-indigo-500 font-bold">(You)</span>}
-                                        </div>
-                                        {task.dueDate && <span>Due: {new Date(task.dueDate).toLocaleDateString()}</span>}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Project List */}
-                    {!showProjectForm && !selectedProject && (
-                      projectsLoading ? (
-                        <div className="flex items-center justify-center py-12 text-gray-400">
-                          <div className="w-6 h-6 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin mr-2"></div>
-                          Loading projects...
-                        </div>
-                      ) : clubProjects.length === 0 ? (
-                        <div className="text-center py-12 text-gray-400">
-                          <BookOpen className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                          <p className="text-sm font-medium">No projects yet.</p>
-                          {(user?.isAdmin || isCoordinator || isLeader) && (
-                            <p className="text-xs mt-1">Click <strong>New Project</strong> to create the first one.</p>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {clubProjects.map(project => (
-                            <div
-                              key={project._id || project.id}
-                              onClick={() => { setSelectedProject(project); fetchProjectTasks(project._id || project.id); }}
-                              className="p-4 bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all cursor-pointer group"
-                            >
-                              <div className="flex items-start justify-between mb-2">
-                                <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                  project.status === 'active' ? 'bg-green-100 text-green-800' :
-                                  project.status === 'completed' ? 'bg-blue-100 text-blue-800' :
-                                  project.status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                                  'bg-amber-100 text-amber-800'
-                                }`}>{project.status}</span>
-                                {(user?.isAdmin || isCoordinator || isLeader) && (
-                                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
-                                    <button
-                                      onClick={() => { openProjectForm(project); }}
-                                      className="p-1 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors"
-                                      title="Edit"
-                                    ><Edit className="w-3.5 h-3.5" /></button>
-                                    <button
-                                      onClick={() => handleDeleteProject(project)}
-                                      className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
-                                      title="Delete"
-                                    ><Trash2 className="w-3.5 h-3.5" /></button>
-                                  </div>
-                                )}
-                              </div>
-                              <h4 className="font-extrabold text-sm text-gray-900 mb-1 group-hover:text-indigo-700 transition-colors">{project.title}</h4>
-                              <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-3">{project.description}</p>
-                              <div className="flex items-center justify-between text-[10px] text-gray-400">
-                                <span>{project.owner?.name || project.owner?.username || 'No owner'}</span>
-                                <div className="flex items-center gap-2">
-                                  {project.startDate && <span>{new Date(project.startDate).toLocaleDateString()}</span>}
-                                  <span className="flex items-center gap-1"><Users className="w-3 h-3" />{project.members?.length || 0}</span>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
-
-                {/* Live Check-in, Certification Trackers & Event Manager */}
-                {(() => {
-                  const userId = user?._id || user?.id;
-                  const activeMember = selectedClubDetails && ((selectedClubDetails.userMembershipStatus === 'approved') || (userId && Array.isArray(selectedClubDetails?.members) && 
-                    selectedClubDetails.members.some(m => (String(m?.user?._id || m?.user) === String(userId)) && m?.status === 'approved')));
-                  
-                  return (
-                    <>
-                      {/* Approved Student Member View */}
-                      {activeWorkspaceTab === 'events' && activeMember && (
-                        <>
-                          {/* Live Check-In Alert */}
-                          {(() => {
-                            const activeEvent = Array.isArray(selectedClubDetails?.events) ? selectedClubDetails.events.find(e => e.activeCheckIn === true) : null;
-                            if (!activeEvent) return null;
-                            return (
-                              <div className="mb-6 p-5 bg-gradient-to-r from-emerald-50 to-teal-50 rounded-2xl border border-emerald-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 animate-pulse">
-                                <div className="flex items-center gap-3">
-                                  <div className="w-10 h-10 bg-emerald-500 text-white rounded-full flex items-center justify-center font-bold text-lg animate-bounce">
-                                    ⚡
-                                  </div>
-                                  <div>
-                                    <h4 className="font-extrabold text-sm text-emerald-950 flex items-center gap-2">
-                                      Active Live Attendance Check-In
-                                      {checkInTimeLeft !== null && (
-                                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
-                                          checkInTimeLeft < 60 ? "bg-red-100 text-red-600 animate-pulse font-black" : "bg-emerald-100 text-emerald-800"
-                                        }`}>
-                                          ⏱️ {formatTime(checkInTimeLeft)}
-                                        </span>
-                                      )}
-                                    </h4>
-                                    <p className="text-xs text-emerald-700 font-semibold mt-0.5">
-                                      Session: {activeEvent.title}
-                                      {checkInTimeLeft !== null && checkInTimeLeft < 60 && (
-                                        <span className="text-red-500 font-bold ml-2 animate-pulse">
-                                          (Closing soon!)
-                                        </span>
-                                      )}
-                                    </p>
-                                  </div>
-                                </div>
-                                <form onSubmit={handleCheckIn} className="flex gap-2 w-full md:w-auto items-center">
-                                  <Link
-                                    to="/attendance"
-                                    className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-xl font-bold shadow-md transition-all text-xs flex items-center justify-center h-full"
-                                  >
-                                    📷 Scan QR
-                                  </Link>
-                                  <span className="text-emerald-800 font-bold text-xs mx-1">OR</span>
-                                  <input
-                                    type="text"
-                                    maxLength="6"
-                                    placeholder="Code"
-                                    value={checkInCode}
-                                    onChange={(e) => setCheckInCode(e.target.value.replace(/[^0-9a-zA-Z]/g, "").toUpperCase())}
-                                    disabled={checkingIn}
-                                    className="px-4 py-2 border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 text-center font-mono font-bold w-24 tracking-widest text-emerald-900 bg-white uppercase"
-                                  />
-                                  <button
-                                    type="submit"
-                                    disabled={checkingIn || checkInCode.length < 4}
-                                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl font-bold shadow-md transition-all text-xs disabled:opacity-50 h-full"
-                                  >
-                                    {checkingIn ? "Checking..." : "Submit"}
-                                  </button>
-                                </form>
-                              </div>
-                            );
-                          })()}
-                        </>
-                      )}
-
-                          {/* 🛠️ Presentation Demo Control Panel (Club Admin + Coordinator only) */}
-                          {activeWorkspaceTab === 'overview' && (isCoordinator || user?.isAdmin) && (
-                            <div className="mb-6 p-5 bg-gradient-to-br from-amber-500/10 to-yellow-500/5 rounded-3xl border border-amber-500/20 shadow-xl backdrop-blur-sm relative overflow-hidden">
-                              <div className="absolute -top-12 -right-12 w-32 h-32 bg-amber-500/5 rounded-full blur-xl"></div>
-                              <h4 className="font-extrabold text-sm text-amber-400 mb-4 uppercase tracking-widest flex items-center gap-2">
-                                🛠️ Presentation Demo Control Panel
-                              </h4>
-                              <p className="text-[11px] text-gray-400 mb-4">
-                                Dynamic Rule Overrides: Toggle certification gates between <strong>Required</strong> and <strong>Optional</strong> in real-time.
-                              </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                {[
-                                  { key: 'graduationYearRequired', label: 'Graduation Year Verification' },
-                                  { key: 'activeMemberRequired', label: 'Club Membership Verification' },
-                                  { key: 'attendanceRatioRequired', label: '75% Attendance Ratio Rule' },
-                                  { key: 'portalActivityRequired', label: 'Portal Active Usage Monitor' }
-                                ].map((rule) => {
-                                  const isRequired = certRules[rule.key];
-                                  const isToggling = togglingRule === rule.key;
-                                  return (
-                                    <div key={rule.key} className="flex items-center justify-between bg-slate-900/40 rounded-2xl p-3 border border-amber-500/10">
-                                      <span className="text-xs font-semibold text-slate-200">{rule.label}</span>
-                                      <select
-                                        disabled={isToggling}
-                                        value={isRequired ? "required" : "optional"}
-                                        onChange={() => handleToggleCertRule(rule.key)}
-                                        className={`px-3 py-1.5 rounded-xl font-black text-[10px] shadow-sm border focus:outline-none transition-all cursor-pointer ${
-                                          isRequired
-                                            ? 'bg-red-950/80 text-red-400 border-red-800/50'
-                                            : 'bg-emerald-950/80 text-emerald-400 border-emerald-800/50'
-                                        }`}
-                                      >
-                                        <option value="required" className="bg-slate-950 text-red-400 font-black">Required 🔴</option>
-                                        <option value="optional" className="bg-slate-950 text-emerald-400 font-black">Optional 🟢</option>
-                                      </select>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Certification and Awards eligibility progress card */}
-                          {activeWorkspaceTab === 'overview' && (eligibleData || isLeader || isCoordinator) && (
-                            <div className="mb-8 p-5 bg-gradient-to-br from-indigo-950 to-slate-900 text-white rounded-3xl border border-indigo-900 shadow-xl relative overflow-hidden">
-                              <div className="absolute -top-12 -right-12 w-32 h-32 bg-indigo-500/10 rounded-full blur-xl"></div>
-                              <div className="absolute -bottom-12 -left-12 w-32 h-32 bg-amber-500/10 rounded-full blur-xl"></div>
-
-                              <h4 className="font-extrabold text-sm text-amber-400 mb-4 uppercase tracking-widest flex items-center gap-2">
-                                ✨ Certificate Eligibility
-                              </h4>
-
-                              {eligibleData && (
-                                <>
-                                  <div className="flex flex-col md:flex-row items-center gap-6 justify-between">
-                                    {/* Left: Attendance ring */}
-                                    <div className="flex items-center gap-4">
-                                      <div className="relative w-20 h-20 flex items-center justify-center bg-slate-900/50 rounded-full border border-indigo-900/50">
-                                        <svg className="w-16 h-16 transform -rotate-90">
-                                          <circle cx="32" cy="32" r="28" stroke="#1e293b" strokeWidth="4" fill="transparent" />
-                                          <circle
-                                            cx="32"
-                                            cy="32"
-                                            r="28"
-                                            stroke={isLeader ? "#10b981" : (eligibleData.eligible ? "#10b981" : "#f59e0b")}
-                                            strokeWidth="4"
-                                            fill="transparent"
-                                            strokeDasharray="175.9"
-                                            strokeDashoffset={175.9 - (175.9 * Math.min(100, isLeader ? 100 : eligibleData.percentage)) / 100}
-                                            className="transition-all duration-1000 ease-out"
-                                          />
-                                        </svg>
-                                        <span className="absolute text-xs font-black text-white">
-                                          {isLeader ? '100' : eligibleData.percentage}%
-                                        </span>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs text-indigo-200 font-semibold">Verified Attendance</p>
-                                        <p className="text-lg font-black text-white mt-0.5">
-                                          {isLeader ? '—' : `${eligibleData.attended} / ${eligibleData.totalEvents} Sessions`}
-                                        </p>
-                                        <p className="text-[10px] text-indigo-300 mt-0.5">
-                                          {isLeader ? 'Auto-eligible as Club Representative' : `Min. required: ${eligibleData.required}%`}
-                                        </p>
-                                      </div>
-                                    </div>
-
-                                    {/* Right: Download / status */}
-                                    <div className="flex flex-col items-center md:items-end text-center md:text-right">
-                                      {isLeader ? (
-                                        <>
-                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-2 uppercase tracking-wide">
-                                            🎖️ Club Representative
-                                          </span>
-                                          {eligibleData.certificateDownloadEnabled !== false ? (
-                                            <button
-                                              type="button"
-                                              onClick={() => handleDownloadCertificate({
-                                                ...eligibleData,
-                                                eligible: true,
-                                                isRepresentative: true
-                                              })}
-                                              className="bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 px-6 py-2.5 rounded-2xl font-black text-xs shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.03] active:scale-[0.98] flex items-center gap-1.5 border border-amber-300"
-                                            >
-                                              📜 Download Leadership Certificate
-                                            </button>
-                                          ) : (
-                                            <>
-                                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-red-500/10 text-red-400 border border-red-500/20 mb-1 uppercase tracking-wide">
-                                                🚫 Restricted by Admin
-                                              </span>
-                                              <p className="text-[10px] text-gray-400 max-w-[220px]">Certificate downloads are temporarily disabled by the Club Admin.</p>
-                                            </>
-                                          )}
-                                        </>
-                                      ) : isCoordinator ? (
-                                        <>
-                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 mb-2 uppercase tracking-wide">
-                                            ⚙️ Admin Override
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDownloadCertificate({ ...eligibleData, eligible: true, isSample: true })}
-                                            className="bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white px-6 py-2.5 rounded-2xl font-black text-xs shadow-lg shadow-indigo-500/20 transition-all hover:scale-[1.03] active:scale-[0.98] flex items-center gap-1.5 border border-indigo-300"
-                                          >
-                                            📜 Generate Sample Certificate
-                                          </button>
-                                        </>
-                                      ) : eligibleData.certificateDownloadEnabled === false ? (
-                                        <>
-                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-red-500/10 text-red-400 border border-red-500/20 mb-2 uppercase tracking-wide">
-                                            🚫 Restricted by Admin
-                                          </span>
-                                          <p className="text-[10px] text-gray-400 max-w-[240px]">
-                                            Certificate downloads are temporarily disabled by the Club Admin.
-                                          </p>
-                                        </>
-                                      ) : eligibleData.eligible ? (
-                                        <>
-                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-2 uppercase tracking-wide">
-                                            👑 Certified Eligible
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDownloadCertificate({ ...eligibleData, eligible: true })}
-                                            className="bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 px-6 py-2.5 rounded-2xl font-black text-xs shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.03] active:scale-[0.98] flex items-center gap-1.5 border border-amber-300"
-                                          >
-                                            📜 Download Digital Certificate
-                                          </button>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/20 mb-2 uppercase tracking-wide">
-                                            🔒 locked · {eligibleData.percentage}% / {eligibleData.required}%
-                                          </span>
-                                          <p className="text-[10px] text-gray-400 max-w-[240px]">
-                                            Keep attending live sessions! You need {eligibleData.required}% to unlock your digital certificate.
-                                          </p>
-                                        </>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Checklist Section */}
-                                  {eligibleData.gates && (
-                                    <div className="mt-6 pt-4 border-t border-indigo-900/50 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                      {Object.entries(eligibleData.gates).map(([key, gate]) => {
-                                        const isPassed = gate.status === 'Passed';
-                                        const isBypassed = gate.status === 'Bypassed';
-                                        const isFailed = gate.status === 'Failed';
-                                        return (
-                                          <div key={key} className="flex items-center justify-between bg-slate-950/40 rounded-2xl px-4 py-2.5 border border-indigo-950/80 animate-fade-in">
-                                            <span className="text-[11px] font-semibold text-slate-300">{gate.label}</span>
-                                            {isPassed && (
-                                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                                Passed
-                                              </span>
-                                            )}
-                                            {isBypassed && (
-                                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                                Bypassed
-                                              </span>
-                                            )}
-                                            {isFailed && (
-                                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-black bg-red-500/10 text-red-400 border border-red-500/20">
-                                                Failed
-                                              </span>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          )}
-
-                      {/* Coordinator-Only: Certificate Generator for All Representatives */}
-                      {activeWorkspaceTab === 'overview' && isCoordinator && selectedClubDetails && (() => {
-                        const presidentId = String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president || '');
-                        const allReps = Array.isArray(selectedClubDetails?.members)
-                          ? selectedClubDetails.members.filter(m =>
-                              (m.role === 'president' || String(m.user?._id || m.user) === presidentId) && m.status === 'approved'
-                            )
-                          : [];
-                        const certsEnabled = selectedClubDetails?.certificateDownloadEnabled !== false;
-                        return (
-                          <div className="mb-8 p-5 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-3xl border border-amber-200 shadow-md">
-                            {/* Header with toggle */}
-                            <div className="flex items-center justify-between mb-1">
-                              <h4 className="font-extrabold text-amber-800 flex items-center gap-2 text-sm uppercase tracking-wider">
-                                📜 Club Representative Certificates
-                              </h4>
-                              <button
-                                type="button"
-                                onClick={handleToggleCertificates}
-                                className={`relative inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs transition-all shadow-sm border ${
-                                  certsEnabled
-                                    ? 'bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400'
-                                    : 'bg-red-500 hover:bg-red-600 text-white border-red-400'
-                                }`}
-                                title={certsEnabled ? 'Click to restrict certificate downloads' : 'Click to release certificate downloads'}
-                              >
-                                <span className={`w-3 h-3 rounded-full ${certsEnabled ? 'bg-white animate-pulse' : 'bg-white/60'}`}></span>
-                                {certsEnabled ? '✅ Certificates Released' : '🚫 Certificates Restricted'}
-                              </button>
-                            </div>
-                            <p className="text-xs text-amber-600 mb-4">Generate and download official Leadership Certificates for club representatives. Use the toggle to release or restrict certificate access.</p>
-                            {allReps.length === 0 ? (
-                              <p className="text-xs text-gray-400 italic">No representative found for this club. Set a club president first.</p>
-                            ) : (
-                              <div className="flex flex-col gap-3">
-                                {allReps.map((rep, i) => (
-                                  <div key={i} className="flex items-center justify-between bg-white rounded-2xl px-4 py-3 border border-amber-100 shadow-sm">
-                                    <div>
-                                      <p className="font-extrabold text-gray-900 text-sm">{rep.fullName || rep.user?.name || 'Representative'}</p>
-                                      <p className="text-[10px] text-gray-400">@{rep.user?.username || '---'} · {rep.department || 'DBU'} · {rep.year || ''}</p>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDownloadCertificate({
-                                        eligible: true,
-                                        studentName: rep.fullName || rep.user?.name || 'Representative',
-                                        clubName: selectedClubDetails.name,
-                                        isRepresentative: true,
-                                        percentage: 100,
-                                        attended: rep.attendanceCount || 0,
-                                        totalEvents: selectedClubDetails.totalEventsHeld || 0,
-                                        required: selectedClubDetails.minAttendanceForCertificate || 75,
-                                        userId: rep.user?._id || rep.user,
-                                        joinedAt: rep.joinedAt || selectedClubDetails?.createdAt || null,
-                                        printDate: new Date().toISOString()
-                                      })}
-                                      className="bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-600 hover:to-yellow-500 text-slate-900 px-4 py-2 rounded-xl font-black text-xs shadow-md shadow-amber-200 transition-all hover:scale-[1.03] active:scale-[0.97] flex items-center gap-1.5 border border-amber-300 whitespace-nowrap"
-                                    >
-                                      📜 Download Certificate
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Club Events & Attendance View (Public & Member Access) */}
-                      {activeWorkspaceTab === 'events' && (
-                        <div className="mb-8 p-6 bg-white rounded-3xl border border-gray-100 shadow-md">
-                          <div className="flex justify-between items-center mb-6">
-                            <div>
-                              <h3 className="font-extrabold text-gray-900 flex items-center gap-2">
-                                <Calendar className="w-5 h-5 text-indigo-600" /> Club Events & Workshops
-                              </h3>
-                              <p className="text-xs text-gray-400 mt-0.5">Explore scheduled meetings, workshops, and verified sessions</p>
-                            </div>
-                            {(isLeader || isCoordinator || user?.isAdmin) && (
-                              <button
-                                type="button"
-                                onClick={() => setShowCreateEvent(!showCreateEvent)}
-                                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-4 py-1.5 rounded-xl font-bold text-xs transition-colors flex items-center gap-1"
-                              >
-                                <Plus className="w-4 h-4" /> {showCreateEvent ? "Cancel" : "Create Event"}
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Create Event Inline Form (Authorized Officers Only) */}
-                          {(isLeader || isCoordinator || user?.isAdmin) && showCreateEvent && (
-                            <form onSubmit={handleCreateEvent} className="mb-6 p-5 bg-gray-50 rounded-2xl border border-gray-100 space-y-4">
-                              <h4 className="font-bold text-sm text-gray-800">Add New Event</h4>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                  <label className="block text-xs font-semibold text-gray-500 mb-1">Event Title *</label>
-                                  <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. Weekly Debate Session"
-                                    value={eventForm.title}
-                                    onChange={(e) => setEventForm({ ...eventForm, title: e.target.value })}
-                                    className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 bg-white text-gray-800"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-semibold text-gray-500 mb-1">Date *</label>
-                                  <input
-                                    type="date"
-                                    required
-                                    value={eventForm.date}
-                                    onChange={(e) => setEventForm({ ...eventForm, date: e.target.value })}
-                                    className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 bg-white text-gray-800"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-semibold text-gray-500 mb-1">Legacy Location</label>
-                                  <input
-                                    type="text"
-                                    placeholder="e.g. Block 42, Room 102"
-                                    value={eventForm.location}
-                                    onChange={(e) => setEventForm({ ...eventForm, location: e.target.value })}
-                                    className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 bg-white text-gray-800"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-semibold text-gray-500 mb-1">Description</label>
-                                  <input
-                                    type="text"
-                                    placeholder="e.g. Discussion on modern digital democracy"
-                                    value={eventForm.description}
-                                    onChange={(e) => setEventForm({ ...eventForm, description: e.target.value })}
-                                    className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 bg-white text-gray-800"
-                                  />
-                                </div>
-                                <div className="md:col-span-2 p-3 bg-indigo-50/50 rounded-xl border border-indigo-100">
-                                  <label className="block text-xs font-semibold text-indigo-700 mb-2">Institutional Resource Reservation (Optional)</label>
-                                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                    <div>
-                                      <select 
-                                        className="w-full px-3 py-2 border border-indigo-200 rounded-lg text-sm bg-white"
-                                        value={eventForm.resourceId}
-                                        onChange={(e) => setEventForm({ ...eventForm, resourceId: e.target.value })}
-                                      >
-                                        <option value="">-- No resource needed --</option>
-                                        {systemResources.map(r => (
-                                          <option key={r._id} value={r._id}>{r.name} ({r.type})</option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                    <div>
-                                      <input 
-                                        type="datetime-local" 
-                                        className="w-full px-3 py-2 border border-indigo-200 rounded-lg text-sm bg-white"
-                                        value={eventForm.startTime}
-                                        onChange={(e) => setEventForm({ ...eventForm, startTime: e.target.value })}
-                                      />
-                                    </div>
-                                    <div>
-                                      <input 
-                                        type="datetime-local" 
-                                        className="w-full px-3 py-2 border border-indigo-200 rounded-lg text-sm bg-white"
-                                        value={eventForm.endTime}
-                                        onChange={(e) => setEventForm({ ...eventForm, endTime: e.target.value })}
-                                      />
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                               {/* Priority #8: Compliance Signals */}
-                               <div className="border-t border-indigo-100 pt-3 mt-1">
-                                 <p className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider mb-2">{String.fromCharCode(0x1F4CB)} Event Compliance Information</p>
-                                 <div className="grid grid-cols-1 gap-2">
-                                   <div>
-                                     <label className="block text-xs font-semibold text-gray-600 mb-1">Expected Attendance</label>
-                                     <input
-                                       type="number"
-                                       min="0"
-                                       className="w-full px-3 py-2 border border-indigo-200 rounded-lg text-sm bg-white"
-                                       placeholder="Estimated number of attendees"
-                                       value={eventForm.expectedAttendance}
-                                       onChange={(e) => setEventForm({ ...eventForm, expectedAttendance: Number(e.target.value) })}
-                                     />
-                                   </div>
-                                   <div className="flex items-center justify-between bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                                     <label className="text-sm font-semibold text-gray-700">External Guests / Speakers?</label>
-                                     <input
-                                       type="checkbox"
-                                       className="w-4 h-4 accent-indigo-600"
-                                       checked={eventForm.hasExternalGuests}
-                                       onChange={(e) => setEventForm({ ...eventForm, hasExternalGuests: e.target.checked })}
-                                     />
-                                   </div>
-                                   <div className="flex items-center justify-between bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                                     <label className="text-sm font-semibold text-gray-700">Off-Campus Activity?</label>
-                                     <input
-                                       type="checkbox"
-                                       className="w-4 h-4 accent-indigo-600"
-                                       checked={eventForm.isOffCampus}
-                                       onChange={(e) => setEventForm({ ...eventForm, isOffCampus: e.target.checked })}
-                                     />
-                                   </div>
-                                 </div>
-                               </div>
-                              <div className="flex justify-end gap-2 pt-2">
-                                <button
-                                  type="submit"
-                                  disabled={creatingEvent}
-                                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl font-bold shadow-md transition-colors text-xs disabled:opacity-50"
-                                >
-                                  {creatingEvent ? "Creating..." : "Save Event"}
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {/* Events List */}
-                          <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                            {!Array.isArray(selectedClubDetails?.events) || selectedClubDetails.events.length === 0 ? (
-                              <div className="text-center py-8 text-gray-400 italic text-sm">No events scheduled yet.</div>
-                            ) : (
-                              [...selectedClubDetails.events]
-                                .sort((a, b) => new Date(b.date) - new Date(a.date))
-                                .map((event) => (
-                                  <div key={event._id} className="mb-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col overflow-hidden">
-                                    <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                                      <div className="flex-1">
-                                        <div className="flex items-center gap-2">
-                                          <h4 className="font-bold text-sm text-gray-800">{event.title}</h4>
-                                          {event.activeCheckIn && (
-                                            <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse">
-                                              Live Check-In Open
-                                            </span>
-                                          )}
-                                          {event.status === 'draft' && (
-                                            <span className="bg-gray-100 text-gray-600 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Draft
-                                            </span>
-                                          )}
-                                          {event.status === 'pending_approval' && (
-                                            <span className="bg-amber-100 text-amber-700 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Pending Approval
-                                            </span>
-                                          )}
-                                          {event.status === 'approved' && (
-                                            <span className="bg-emerald-100 text-emerald-700 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Approved
-                                            </span>
-                                          )}
-                                          {event.status === 'rejected' && (
-                                            <span className="bg-red-100 text-red-700 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Rejected
-                                            </span>
-                                          )}
-                                          {event.status === 'planned' && (
-                                            <span className="bg-blue-100 text-blue-700 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Legacy
-                                            </span>
-                                          )}
-                                          {event.status === 'completed' && (
-                                            <span className="bg-slate-200 text-slate-700 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase">
-                                              Completed
-                                            </span>
-                                          )}
-                                        </div>
-                                        {event.description && <p className="text-xs text-gray-500 mt-1">{event.description}</p>}
-                                        <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[10px] text-gray-400 font-medium">
-                                          <span>📅 {new Date(event.date).toLocaleDateString()}</span>
-                                          {event.location && <span>📍 {event.location}</span>}
-                                          {event.status === 'completed' && <span>👥 {event.attendees?.length || 0} Attended</span>}
-                                        </div>
-                                        {event.resourceId && (
-                                          <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[10px] text-indigo-600 font-semibold bg-indigo-50/80 px-2 py-1 rounded-md w-fit border border-indigo-100">
-                                            <span>🏛️ {systemResources.find(r => String(r._id) === String(event.resourceId))?.name || 'Requested Resource'}</span>
-                                            {event.startTime && <span>🕒 {new Date(event.startTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} - {new Date(event.endTime).toLocaleString([], { timeStyle: 'short' })}</span>}
-                                          </div>
-                                        )}
-                                        {/* Priority #8: Risk Flags - shown to reviewers on pending events */}
-                                        {event.riskFlags && event.riskFlags.length > 0 && (isCoordinator || user?.isAdmin) && (
-                                          <div className="mt-2 p-2 rounded-lg bg-red-50 border border-red-200">
-                                            <p className="text-[10px] font-bold text-red-700 uppercase tracking-wider mb-1">! Additional Review Required</p>
-                                            <ul className="space-y-0.5">
-                                              {event.riskFlags.map((flag) => {
-                                                const flagLabels = {
-                                                  ATTENDANCE_CAPACITY: "Large expected attendance",
-                                                  EXTERNAL_GUEST: "External guests or speakers",
-                                                  OFF_CAMPUS: "Off-campus activity",
-                                                };
-                                                return (
-                                                  <li key={flag.code} className="flex items-center gap-1 text-[10px] text-red-700 font-semibold">
-                                                    <span>-</span>
-                                                    <span>{flagLabels[flag.code] || flag.code}</span>
-                                                  </li>
-                                                );
-                                              })}
-                                            </ul>
-                                          </div>
-                                        )}
-                                        {event.status === "pending_approval" && (isCoordinator || user?.isAdmin) && (!event.riskFlags || event.riskFlags.length === 0) && (
-                                          <div className="mt-2 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-100 text-[10px] text-emerald-700 font-semibold">
-                                            No additional review signals
-                                          </div>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-3">
-                                        {(event.status === 'draft' || event.status === 'rejected') && isLeader && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleSubmitEvent(event._id)}
-                                            className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                                          >
-                                            Submit for Approval
-                                          </button>
-                                        )}
-
-                                        {event.status === 'pending_approval' && (isCoordinator || user?.isAdmin) && (
-                                          <>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleReviewEvent(event._id, 'approved')}
-                                              className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                                            >
-                                              Approve
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleReviewEvent(event._id, 'rejected')}
-                                              className="bg-red-600 hover:bg-red-700 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                                            >
-                                              Reject
-                                            </button>
-                                          </>
-                                        )}
-
-                                        {(event.status === 'planned' || event.status === 'approved') && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleStartSession(event._id)}
-                                            disabled={startingSessionEventId === event._id}
-                                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
-                                          >
-                                            {startingSessionEventId === event._id ? "Starting..." : "Start Session"}
-                                          </button>
-                                        )}
-
-                                        {event.status === 'ongoing' && event.activeCheckIn && (
-                                          <div className="flex flex-col md:flex-row items-center gap-3 bg-white p-2.5 rounded-xl border border-emerald-200">
-                                            <div className="text-center">
-                                              <p className="text-[8px] font-bold text-emerald-600 uppercase tracking-widest">Attendance Code</p>
-                                              <p className="text-xl font-black text-emerald-950 tracking-wider leading-none mt-0.5 font-mono">{event.attendanceCode}</p>
-                                            </div>
-                                            {checkInTimeLeft !== null && (
-                                              <div className="text-center border-l border-gray-100 pl-3">
-                                                <p className="text-[8px] font-bold text-indigo-600 uppercase tracking-widest">Time Remaining</p>
-                                                <p className={`text-xl font-mono leading-none mt-0.5 ${
-                                                  checkInTimeLeft < 60 ? "text-red-500 font-black animate-pulse" : "text-slate-800 font-bold"
-                                                }`}>
-                                                  {formatTime(checkInTimeLeft)}
-                                                </p>
-                                              </div>
-                                            )}
-                                            <div className="flex gap-2 ml-auto">
-                                              <Link
-                                                to={`/attendance?clubId=${selectedClubDetails._id || selectedClubDetails.id}&eventId=${event._id}&autoStart=true`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="bg-sky-600 hover:bg-sky-700 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm flex items-center justify-center"
-                                              >
-                                                Show Live QR
-                                              </Link>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleEndSession(event._id)}
-                                                disabled={endingSessionEventId === event._id}
-                                                className="bg-red-600 hover:bg-red-700 text-white px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
-                                              >
-                                                {endingSessionEventId === event._id ? "Ending..." : "End & Close Check-In"}
-                                              </button>
-                                            </div>
-                                          </div>
-                                        )}
-
-                                        {event.status === 'completed' && (
-                                          <button
-                                            type="button"
-                                            onClick={() => toggleEvidenceView(event._id)}
-                                            className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                                          >
-                                            {expandedEventId === event._id ? "Hide Evidence" : "Evidence & Impact"}
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {/* Evidence & Impact Panel */}
-                                    {event.status === 'completed' && expandedEventId === event._id && (
-                                      <div className="bg-white border-t border-slate-100 p-5">
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                                          {/* Participation Summary */}
-                                          <div className="bg-indigo-50/50 rounded-xl p-4 border border-indigo-100/50">
-                                            <h5 className="text-xs font-bold text-indigo-900 mb-2 flex items-center gap-1.5">
-                                              <Users className="w-3.5 h-3.5 text-indigo-500" /> Participation
-                                            </h5>
-                                            <div className="flex items-end gap-2">
-                                              <span className="text-2xl font-black text-indigo-950 leading-none">{event.attendees?.length || 0}</span>
-                                              <span className="text-[10px] font-semibold text-indigo-600/80 mb-0.5 uppercase tracking-wide">Verified Attendees</span>
-                                            </div>
-                                            <p className="text-[10px] text-indigo-700/60 mt-1.5">Source: Official QR Check-in System</p>
-                                          </div>
-
-                                          {/* Resource Summary */}
-                                          <div className="bg-emerald-50/50 rounded-xl p-4 border border-emerald-100/50">
-                                            <h5 className="text-xs font-bold text-emerald-900 mb-2 flex items-center gap-1.5">
-                                              <DollarSign className="w-3.5 h-3.5 text-emerald-500" /> Resources Utilized
-                                            </h5>
-                                            {eventTransactions[event._id] ? (
-                                              <>
-                                                <div className="flex items-end gap-2">
-                                                  <span className="text-2xl font-black text-emerald-950 leading-none">
-                                                    ${eventTransactions[event._id].totalCost.toLocaleString()}
-                                                  </span>
-                                                  <span className="text-[10px] font-semibold text-emerald-600/80 mb-0.5 uppercase tracking-wide">
-                                                    {eventTransactions[event._id].count} Transactions
-                                                  </span>
-                                                </div>
-                                                <p className="text-[10px] text-emerald-700/60 mt-1.5">Source: Club Budget Ledger</p>
-                                              </>
-                                            ) : (
-                                              <p className="text-[10px] text-emerald-700/60">Loading financial data...</p>
-                                            )}
-                                          </div>
-                                        </div>
-
-                                        {/* Outcome Report Section */}
-                                        <div className="mt-4">
-                                          <h5 className="text-xs font-bold text-gray-900 mb-3 flex items-center gap-1.5 border-b border-gray-100 pb-2">
-                                            <FileText className="w-4 h-4 text-gray-500" /> Official Outcome Report
-                                          </h5>
-
-                                          {eventReports[event._id] ? (
-                                            <div className="bg-gray-50 rounded-xl p-4 border border-gray-200">
-                                              <div className="flex justify-between items-start mb-4">
-                                                <div>
-                                                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider ${
-                                                    eventReports[event._id].status === 'DRAFT' ? 'bg-gray-200 text-gray-700' :
-                                                    eventReports[event._id].status === 'RETURNED' ? 'bg-red-100 text-red-700' :
-                                                    eventReports[event._id].status === 'PENDING_REVIEW' ? 'bg-amber-100 text-amber-700' :
-                                                    'bg-emerald-100 text-emerald-700'
-                                                  }`}>
-                                                    {eventReports[event._id].status.replace('_', ' ')}
-                                                  </span>
-                                                  {eventReports[event._id].status === 'RETURNED' && eventReports[event._id].feedback && (
-                                                    <p className="text-xs text-red-600 mt-2 p-2 bg-red-50 rounded-md border border-red-100">
-                                                      <strong>Feedback:</strong> {eventReports[event._id].feedback}
-                                                    </p>
-                                                  )}
-                                                </div>
-                                                {isLeader && (eventReports[event._id].status === 'DRAFT' || eventReports[event._id].status === 'RETURNED') && (
-                                                  <div className="flex gap-2">
-                                                    <button
-                                                      onClick={() => {
-                                                        setOutcomeFormEventId(event._id);
-                                                        const r = eventReports[event._id];
-                                                        setOutcomeForm({
-                                                          objectives: r.objectives?.[0] || '',
-                                                          results: r.results || '',
-                                                          outcomes: r.outcomes?.[0]?.description || '',
-                                                          challenges: r.challenges || '',
-                                                          lessonsLearned: r.lessonsLearned || '',
-                                                          followUpActions: r.followUpActions?.[0] || '',
-                                                          participantFeedbackMethod: r.participantFeedback?.method || '',
-                                                          participantFeedbackSummary: r.participantFeedback?.satisfactionSummary || '',
-                                                          file: null
-                                                        });
-                                                      }}
-                                                      className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 uppercase tracking-wider"
-                                                    >
-                                                      Edit Draft
-                                                    </button>
-                                                    <button
-                                                      onClick={() => handleSubmitOutcome(eventReports[event._id]._id)}
-                                                      className="text-[10px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1 rounded-md uppercase tracking-wider"
-                                                    >
-                                                      Submit
-                                                    </button>
-                                                  </div>
-                                                )}
-                                              </div>
-
-                                              <div className="space-y-4 text-xs text-gray-700">
-                                                {eventReports[event._id].objectives && eventReports[event._id].objectives.length > 0 && (
-                                                  <div>
-                                                    <strong className="text-gray-900 block mb-1">Objectives:</strong>
-                                                    <p className="bg-white p-2 rounded border border-gray-100">{eventReports[event._id].objectives[0]}</p>
-                                                  </div>
-                                                )}
-                                                {eventReports[event._id].results && (
-                                                  <div>
-                                                    <strong className="text-gray-900 block mb-1">Results (Immediate):</strong>
-                                                    <p className="bg-white p-2 rounded border border-gray-100">{eventReports[event._id].results}</p>
-                                                  </div>
-                                                )}
-                                                {eventReports[event._id].outcomes && eventReports[event._id].outcomes.length > 0 && (
-                                                  <div>
-                                                    <strong className="text-gray-900 block mb-1">Long-term Outcomes:</strong>
-                                                    <p className="bg-white p-2 rounded border border-gray-100">{eventReports[event._id].outcomes[0]?.description}</p>
-                                                  </div>
-                                                )}
-                                                {eventReports[event._id].fileUrl && (
-                                                  <div className="mt-2">
-                                                    <a href={eventReports[event._id].fileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-semibold">
-                                                      <Download className="w-3 h-3" /> View Evidence Attachment
-                                                    </a>
-                                                  </div>
-                                                )}
-                                              </div>
-                                            </div>
-                                          ) : isLeader ? (
-                                            <>
-                                              {outcomeFormEventId !== event._id ? (
-                                                <div className="text-center py-6 bg-gray-50 rounded-xl border border-dashed border-gray-200">
-                                                  <p className="text-xs text-gray-500 mb-3">No outcome report has been created for this event.</p>
-                                                  <button
-                                                    onClick={() => setOutcomeFormEventId(event._id)}
-                                                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl font-bold text-xs transition-colors shadow-sm"
-                                                  >
-                                                    Start Draft Report
-                                                  </button>
-                                                </div>
-                                              ) : (
-                                                <form onSubmit={handleSaveOutcomeDraft} className="bg-white p-5 rounded-xl border border-indigo-100 shadow-sm">
-                                                  <div className="space-y-4">
-                                                    <div>
-                                                      <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Objectives</label>
-                                                      <textarea
-                                                        className="w-full text-sm border-gray-200 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 p-2 border"
-                                                        rows="2"
-                                                        placeholder="What were the goals of this event?"
-                                                        value={outcomeForm.objectives}
-                                                        onChange={(e) => setOutcomeForm({...outcomeForm, objectives: e.target.value})}
-                                                      ></textarea>
-                                                    </div>
-                                                    <div>
-                                                      <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Immediate Results</label>
-                                                      <textarea
-                                                        className="w-full text-sm border-gray-200 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 p-2 border"
-                                                        rows="2"
-                                                        placeholder="What was produced or delivered?"
-                                                        value={outcomeForm.results}
-                                                        onChange={(e) => setOutcomeForm({...outcomeForm, results: e.target.value})}
-                                                      ></textarea>
-                                                    </div>
-                                                    <div>
-                                                      <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Outcomes</label>
-                                                      <textarea
-                                                        className="w-full text-sm border-gray-200 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 p-2 border"
-                                                        rows="2"
-                                                        placeholder="What changes or impacts were observed?"
-                                                        value={outcomeForm.outcomes}
-                                                        onChange={(e) => setOutcomeForm({...outcomeForm, outcomes: e.target.value})}
-                                                      ></textarea>
-                                                    </div>
-                                                    <div className="grid grid-cols-2 gap-4">
-                                                      <div>
-                                                        <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Participant Feedback Summary</label>
-                                                        <input
-                                                          type="text"
-                                                          className="w-full text-sm border-gray-200 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 p-2 border"
-                                                          placeholder="e.g. 90% satisfaction"
-                                                          value={outcomeForm.participantFeedbackSummary}
-                                                          onChange={(e) => setOutcomeForm({...outcomeForm, participantFeedbackSummary: e.target.value})}
-                                                        />
-                                                      </div>
-                                                      <div>
-                                                        <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Supporting Evidence</label>
-                                                        <input
-                                                          type="file"
-                                                          className="w-full text-sm text-gray-500 file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
-                                                          onChange={(e) => setOutcomeForm({...outcomeForm, file: e.target.files[0]})}
-                                                        />
-                                                      </div>
-                                                    </div>
-                                                    <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => setOutcomeFormEventId(null)}
-                                                        className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl"
-                                                      >
-                                                        Cancel
-                                                      </button>
-                                                      <button
-                                                        type="submit"
-                                                        disabled={submittingOutcome}
-                                                        className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl disabled:opacity-50 shadow-sm"
-                                                      >
-                                                        {submittingOutcome ? 'Saving...' : 'Save Draft'}
-                                                      </button>
-                                                    </div>
-                                                  </div>
-                                                </form>
-                                              )}
-                                            </>
-                                          ) : (
-                                            <p className="text-xs text-gray-400 italic">Report not submitted yet.</p>
-                                          )}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-
-                {/* Structural Leaders */}
-                {activeWorkspaceTab === 'overview' && (
-                <div className="mb-8">
-                  <h3 className="font-semibold text-gray-900 mb-4 flex items-center gap-2">
-                    <Award className="w-5 h-5 text-indigo-600" /> Structural Leaders
-                  </h3>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <div className="bg-indigo-50 text-indigo-900 rounded-2xl p-4 border border-indigo-100 flex flex-col items-center text-center shadow-sm">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-500 mb-1.5">President</span>
-                      <span className="font-extrabold text-xs truncate w-full">
-                        {selectedClubDetails?.leadership?.president?.name || selectedClubDetails?.leadership?.president?.username || 'Representative'}
-                      </span>
-                    </div>
-                    <div className="bg-purple-50 text-purple-900 rounded-2xl p-4 border border-purple-100 flex flex-col items-center text-center shadow-sm">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-500 mb-1.5">Vice President</span>
-                      <span className="font-extrabold text-xs truncate w-full">
-                        {selectedClubDetails?.leadership?.vicePresident?.name || selectedClubDetails?.leadership?.vicePresident?.username || 'Assistant Leader'}
-                      </span>
-                    </div>
-                    <div className="bg-teal-50 text-teal-900 rounded-2xl p-4 border border-teal-100 flex flex-col items-center text-center shadow-sm">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-teal-500 mb-1.5">Secretary</span>
-                      <span className="font-extrabold text-xs truncate w-full">
-                        {selectedClubDetails?.leadership?.secretary?.name || selectedClubDetails?.leadership?.secretary?.username || 'Secretary'}
-                      </span>
-                    </div>
-                    <div className="bg-amber-50 text-amber-900 rounded-2xl p-4 border border-amber-100 flex flex-col items-center text-center shadow-sm">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-500 mb-1.5">Treasurer</span>
-                      <span className="font-extrabold text-xs truncate w-full">
-                        {selectedClubDetails?.leadership?.treasurer?.name || selectedClubDetails?.leadership?.treasurer?.username || 'Treasurer'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                )}
-
-                {/* Authorized Members table VS Public objectives & schedule panel */}
-                {activeWorkspaceTab === 'members' && (user?.isAdmin || isCoordinator || isLeader) && (
-                  <div className="mb-6">
-                    <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
-                      <Users className="w-5 h-5 text-blue-600" /> Club Members 
-                      <span className="text-xs font-normal text-gray-400 ml-2">({Array.isArray(selectedClubDetails?.members) ? selectedClubDetails.members.filter(m => m?.status === 'approved' || m?.status === 'restricted').length : 0} enrolled)</span>
-                    </h3>
-                    <div className="border border-gray-100 rounded-xl overflow-hidden shadow-sm">
-                      <table className="w-full text-left text-sm">
-                        <thead className="bg-gray-50 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
-                          <tr>
-                            <th className="px-4 py-3">Full Name</th>
-                            <th className="px-4 py-3">Username</th>
-                            <th className="px-4 py-3">Department</th>
-                            <th className="px-4 py-3">Year</th>
-                            <th className="px-4 py-3 text-right">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {Array.isArray(selectedClubDetails?.members) && selectedClubDetails.members.filter(m => ['approved', 'restricted'].includes(m?.status)).length > 0 ? (
-                            [...selectedClubDetails.members]
-                              .filter(m => ['approved', 'restricted'].includes(m?.status) && m?.user)
-                              .sort((a, b) => {
-                                const presidentId = String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president);
-                                const isAPres = String(a.user?._id || a.user) === presidentId;
-                                const isBPres = String(b.user?._id || b.user) === presidentId;
-                                return isBPres - isAPres;
-                              })
-                              .map((member, idx) => (
-                              <tr key={idx} className="hover:bg-blue-50/40 transition-colors">
-                                <td className="px-4 py-3 font-medium text-gray-900">
-                                  <div className="flex items-center gap-2">
-                                    {member.fullName || member.user?.name || "Member"}
-                                    {String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president) === String(member.user?._id || member.user) && (
-                                      <>
-                                        <span className="px-2 py-0.5 text-[10px] bg-indigo-600 text-white rounded-full font-black uppercase shadow-sm">
-                                          Representative
-                                        </span>
-                                        {isCoordinator && (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleDownloadRepCertificate(member.user?._id || member.user, member.fullName || member.user?.name);
-                                            }}
-                                            className="px-2 py-0.5 text-[10px] bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-full font-extrabold shadow-sm flex items-center gap-0.5 transition-colors border border-amber-300 ml-1.5"
-                                            title="Generate Representative Certificate"
-                                          >
-                                            📜 Rep Cert
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-                                    {member.status === 'restricted' && (
-                                      <span className="px-2 py-0.5 text-[10px] bg-orange-600 text-white rounded-full font-black uppercase shadow-sm">
-                                        Restricted
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-gray-500">@{member.user?.username || member.username || "---"}</td>
-                                <td className="px-4 py-3 text-gray-600">{member.department || "General"}</td>
-                                <td className="px-4 py-3 text-gray-600">{member.year || "---"}</td>
-                                <td className="px-4 py-3 text-right overflow-visible">
-                                  {(() => {
-                                    const presidentId = String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president);
-                                    const isMemberRep = String(member.user?._id || member.user) === presidentId;
-                                    const isMemberCoordinator = member.user?.role === 'clubs_coordinator' || member.user?.role === 'admin';
-                                    const canManage = isCoordinator || (isLeader && !isMemberRep && !isMemberCoordinator);
-                                    if (!canManage) return <span className="text-gray-300 italic text-[10px]">Read Only</span>;
-                                    return (
-                                      <div className="relative inline-block text-left">
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setActiveDropdownId(activeDropdownId === member._id ? null : member._id);
-                                          }}
-                                          className="p-1 hover:bg-gray-100 rounded-full transition-colors text-gray-500"
-                                        >
-                                          <MoreVertical className="w-5 h-5" />
-                                        </button>
-                                        {activeDropdownId === member._id && (
-                                          <div 
-                                            className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-2xl border border-gray-100 z-[100] py-1 overflow-hidden"
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            <button
-                                              onClick={() => handleRestrictMember(selectedClubDetails?._id, member._id, member.status, member.fullName || member.user?.name)}
-                                              className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-orange-50 transition-colors"
-                                            >
-                                              <AlertCircle className="w-4 h-4 text-orange-500" />
-                                              {member.status === 'restricted' ? 'Unrestrict Student' : 'Restrict Student'}
-                                            </button>
-                                            <div className="border-t border-gray-50 my-1"></div>
-                                            <button
-                                              onClick={() => handleRemoveMember(selectedClubDetails?._id, member._id, member.fullName || member.user?.name)}
-                                              className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors font-semibold"
-                                            >
-                                              <UserMinus className="w-4 h-4" />
-                                              Delete Member
-                                            </button>
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                              </tr>
-                            ))
-                          ) : (
-                            <tr><td colSpan="5" className="p-8 text-center text-gray-400 italic">No approved members found</td></tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-                
-                {activeWorkspaceTab === 'overview' && !(user?.isAdmin || isCoordinator || isLeader) && (
-                  <div className="mb-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {selectedClubDetails?.requirements && (
-                      <div className="p-5 bg-emerald-50 text-emerald-900 rounded-2xl border border-emerald-100 shadow-sm">
-                        <h4 className="font-extrabold text-sm text-emerald-950 mb-2 flex items-center gap-2">🎯 Club Objectives & Requirements</h4>
-                        <p className="text-sm leading-relaxed whitespace-pre-wrap">{selectedClubDetails.requirements}</p>
-                      </div>
-                    )}
-                    {selectedClubDetails?.meetingSchedule && (
-                      <div className="p-5 bg-blue-50 text-blue-900 rounded-2xl border border-blue-100 shadow-sm">
-                        <h4 className="font-extrabold text-sm text-blue-950 mb-2 flex items-center gap-2">📅 Activities & Meeting Schedule</h4>
-                        <p className="text-sm leading-relaxed whitespace-pre-wrap">{selectedClubDetails.meetingSchedule}</p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Tab-Specific Action Buttons */}
-                {activeWorkspaceTab === 'overview' && (
-                  <div className="flex justify-center space-x-4 mt-6">
-                    {!(user?.isAdmin || isCoordinator || isLeader) && (() => {
-                      const isUserLoggedIn = Boolean(user && (user._id || user.id));
-                      const validUserId = isUserLoggedIn ? String(user._id || user.id) : null;
-                      const activeMember = Boolean(isUserLoggedIn && (
-                        (selectedClubDetails.userMembershipStatus === 'approved') || 
-                        (Array.isArray(selectedClubDetails?.members) && selectedClubDetails.members.some(m => m?.user && String(m?.user?._id || m?.user) === validUserId && m?.status === 'approved'))
-                      ));
-                      const isPendingMember = Boolean(isUserLoggedIn && (
-                        (selectedClubDetails.userMembershipStatus === 'pending') || 
-                        (Array.isArray(selectedClubDetails?.members) && selectedClubDetails.members.some(m => m?.user && String(m?.user?._id || m?.user) === validUserId && m?.status === 'pending'))
-                      ));
-
-                      if (activeMember) {
-                        if (isRotaractClub(selectedClubDetails)) {
-                          return (
-                            <div className="flex flex-col items-center gap-3 w-full max-w-md">
-                              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200">
-                                <CheckCircle className="w-4 h-4 text-emerald-600" />
-                                <span>Official Member • Approved</span>
-                              </div>
-                              <a
-                                href="https://t.me/+UG0nguXE1KphZTg0"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="w-full inline-flex items-center justify-center gap-2 bg-[#0088cc] hover:bg-[#0077b5] text-white px-8 py-3 rounded-xl font-bold shadow-md hover:shadow-lg transition-all transform hover:scale-[1.02] text-sm"
-                              >
-                                <Send className="w-4 h-4" />
-                                <span>Join Official Telegram Group</span>
-                                <ExternalLink className="w-4 h-4 opacity-80" />
-                              </a>
-                              <p className="text-[11px] text-gray-500 text-center">
-                                ℹ️ Note: Telegram has its own join-request approval process controlled by group administrators.
-                              </p>
-                            </div>
-                          );
-                        }
-                        return (
-                          <div className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm shadow-sm cursor-default">
-                            <CheckCircle className="w-4 h-4" />
-                            <span>Joined • Active Member</span>
-                          </div>
-                        );
-                      }
-
-                      if (isPendingMember) {
-                        return (
-                          <div className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-amber-500 text-white font-bold text-sm shadow-sm cursor-default">
-                            <AlertCircle className="w-4 h-4" />
-                            <span>Membership Request Pending Review</span>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <button
-                          onClick={() => {
-                            setShowClubDetails(false);
-                            handleJoinClub(selectedClubDetails);
-                          }}
-                          className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-2.5 rounded-xl font-bold shadow-md transition-all transform hover:scale-[1.02]"
-                        >
-                          Join Club
-                        </button>
-                      );
-                    })()}
-                    {isCoordinator && (
-                      <button
-                        onClick={() => {
-                          setShowAssignManagerModal(true);
-                          setAssignUserSearchTerm("");
-                          if (selectedClubDetails && Array.isArray(selectedClubDetails?.members)) {
-                            const approvedMembers = selectedClubDetails.members.filter(m => m?.status === 'approved' && m?.user);
-                            setSearchedUsers(approvedMembers.map(m => m.user));
-                          } else {
-                            setSearchedUsers([]);
-                          }
-                        }}
-                        className="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm">
-                        Change Rep
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {activeWorkspaceTab === 'members' && (user?.isAdmin || isCoordinator || ((user?._id || user?.id) && (String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president) === String(user?._id || user?.id)))) && (
-                  <div className="flex justify-center space-x-4 mt-6">
-                    <button
-                      onClick={() => {
-                        setSelectedClub(selectedClubDetails);
-                        fetchJoinRequests(selectedClubDetails._id || selectedClubDetails.id);
-                      }}
-                      className="bg-amber-600 text-white px-6 py-2 rounded-lg hover:bg-amber-700 transition-colors flex items-center gap-2">
-                      View Join Requests
-                      {Array.isArray(selectedClubDetails?.members) && selectedClubDetails.members.filter(m => m?.status === 'pending').length > 0 && (
-                        <span className="bg-white text-amber-600 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                          {selectedClubDetails.members.filter(m => m?.status === 'pending').length}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                {/* ── Announcements Tab (Phase 1B-3 & 1B-5) ── */}
-                {activeWorkspaceTab === 'announcements' && (
-                  <div className="mb-6">
-                    <div className="flex items-center justify-between mb-5">
-                      <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-                        📢 Club Announcements
-                        <span className="text-xs font-normal text-gray-400 ml-1">({clubAnnouncements.length})</span>
-                      </h3>
-                      {(user?.isAdmin || isCoordinator || isLeader) && (
-                        <button
-                          onClick={() => openAnnouncementForm()}
-                          className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors shadow-sm"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> New Announcement
-                        </button>
-                      )}
-                    </div>
-
-                    {showAnnouncementForm && (
-                      <form onSubmit={handleSaveAnnouncement} className="mb-6 p-5 bg-indigo-50 rounded-2xl border border-indigo-100 space-y-4">
-                        <h4 className="font-extrabold text-sm text-indigo-900">{editingAnnouncement ? 'Edit Announcement' : 'Post Announcement'}</h4>
-                        
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Title *</label>
-                            <input
-                              type="text"
-                              value={announcementFormData.title}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, title: e.target.value }))}
-                              placeholder="e.g. Urgent: Meeting Rescheduled"
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                              required
-                            />
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Content *</label>
-                            <textarea
-                              value={announcementFormData.content}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, content: e.target.value }))}
-                              placeholder="Announcement message..."
-                              rows={3}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white resize-none"
-                              required
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Type</label>
-                            <select
-                              value={announcementFormData.type}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, type: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            >
-                              <option value="GENERAL">General</option>
-                              <option value="ACTION_REQUIRED">Action Required</option>
-                              <option value="DEADLINE">Deadline</option>
-                              <option value="EVENT_UPDATE">Event Update</option>
-                              <option value="PROJECT_UPDATE">Project Update</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Audience</label>
-                            <select
-                              value={announcementFormData.audienceType}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, audienceType: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            >
-                              <option value="ALL_MEMBERS">All Members</option>
-                              <option value="LEADERSHIP">Leadership Only</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Related Event (Optional)</label>
-                            <select
-                              value={announcementFormData.relatedEvent || ''}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, relatedEvent: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            >
-                              <option value="">-- Select Event --</option>
-                              {(selectedClubDetails?.events || []).map(ev => (
-                                <option key={ev._id} value={ev._id}>{ev.title}</option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Related Project (Optional)</label>
-                            <select
-                              value={announcementFormData.relatedProject || ''}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, relatedProject: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            >
-                              <option value="">-- Select Project --</option>
-                              {(clubProjects || []).map(proj => (
-                                <option key={proj._id} value={proj._id}>{proj.title}</option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Deadline (Optional)</label>
-                            <input
-                              type="datetime-local"
-                              value={announcementFormData.deadline ? new Date(new Date(announcementFormData.deadline).getTime() - (new Date().getTimezoneOffset() * 60000)).toISOString().slice(0, 16) : ''}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, deadline: e.target.value }))}
-                              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                            />
-                          </div>
-
-                          <div className="flex items-center mt-6">
-                            <input
-                              type="checkbox"
-                              id="requiresAck"
-                              checked={announcementFormData.requiresAcknowledgement}
-                              onChange={e => setAnnouncementFormData(p => ({ ...p, requiresAcknowledgement: e.target.checked }))}
-                              className="w-4 h-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
-                            />
-                            <label htmlFor="requiresAck" className="ml-2 block text-sm text-gray-900">
-                              Requires User Acknowledgement
-                            </label>
-                          </div>
-                        </div>
-
-                        <div className="flex justify-end gap-3 pt-2">
-                          <button type="button" onClick={() => setShowAnnouncementForm(false)} className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-6 py-2 rounded-xl text-xs font-bold transition-colors">
-                            Cancel
-                          </button>
-                          <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl text-xs font-bold transition-colors shadow-sm">
-                            {editingAnnouncement ? 'Update' : 'Post Announcement'}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    {/* Filters */}
-                    <div className="flex gap-2 mb-4 overflow-x-auto pb-2">
-                      {['ALL', 'ACTION_REQUIRED', 'DEADLINE', 'EVENT_UPDATE', 'PROJECT_UPDATE'].map(filter => (
-                        <button
-                          key={filter}
-                          onClick={() => setAnnouncementFilter(filter)}
-                          className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                            announcementFilter === filter
-                              ? 'bg-indigo-600 text-white shadow-sm'
-                              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                          }`}
-                        >
-                          {filter === 'ALL' ? 'All' : filter.replace('_', ' ')}
-                        </button>
-                      ))}
-                    </div>
-
-                    {announcementsLoading ? (
-                      <div className="text-center py-10 text-gray-400 text-sm">Loading announcements...</div>
-                    ) : clubAnnouncements.length === 0 ? (
-                      <div className="text-center py-10 bg-gray-50 rounded-2xl border border-dashed border-gray-200 text-gray-400 text-sm">
-                        No announcements posted yet.
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        {clubAnnouncements.filter(a => announcementFilter === 'ALL' || a.type === announcementFilter).map(announcement => (
-                          <div key={announcement._id} className={`p-5 bg-white border ${announcement.type === 'ACTION_REQUIRED' ? 'border-red-200' : 'border-gray-200'} rounded-2xl hover:shadow-md transition-shadow relative group`}>
-                            <div className="flex justify-between items-start mb-3">
-                              <div>
-                                <div className="flex items-center gap-2 mb-1">
-                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                                    announcement.type === 'ACTION_REQUIRED' ? 'bg-red-100 text-red-700' :
-                                    announcement.type === 'DEADLINE' ? 'bg-orange-100 text-orange-700' :
-                                    announcement.type === 'EVENT_UPDATE' ? 'bg-blue-100 text-blue-700' :
-                                    announcement.type === 'PROJECT_UPDATE' ? 'bg-purple-100 text-purple-700' :
-                                    'bg-gray-100 text-gray-600'
-                                  }`}>
-                                    {announcement.type?.replace('_', ' ')}
-                                  </span>
-                                  {announcement.audienceType === 'LEADERSHIP' && (
-                                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-100 text-indigo-700">
-                                      LEADERSHIP ONLY
-                                    </span>
-                                  )}
-                                </div>
-                                <h5 className="font-bold text-gray-900 text-lg">{announcement.title}</h5>
-                              </div>
-                              {(user?.isAdmin || isCoordinator || isLeader) && (
-                                <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <button onClick={() => openAnnouncementForm(announcement)} className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors">
-                                    <Edit className="w-4 h-4" />
-                                  </button>
-                                  <button onClick={() => handleDeleteAnnouncement(announcement)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                            
-                            <p className="text-sm text-gray-700 mb-4 whitespace-pre-wrap">{announcement.content}</p>
-                            
-                            {/* Operational Context Links */}
-                            <div className="flex flex-wrap gap-2 mb-4">
-                              {announcement.relatedEvent && (
-                                <span className="inline-flex items-center gap-1 text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded-md font-medium">
-                                  📅 {(Array.isArray(selectedClubDetails?.events) ? selectedClubDetails.events.find(e => e._id === announcement.relatedEvent)?.title : null) || 'Linked Event'}
-                                </span>
-                              )}
-                              {announcement.relatedProject && (
-                                <span className="inline-flex items-center gap-1 text-xs text-purple-600 bg-purple-50 px-2 py-1 rounded-md font-medium">
-                                  📋 {clubProjects?.find(p => p._id === announcement.relatedProject)?.title || 'Linked Project'}
-                                </span>
-                              )}
-                              {announcement.deadline && (
-                                <span className="inline-flex items-center gap-1 text-xs text-orange-600 bg-orange-50 px-2 py-1 rounded-md font-medium">
-                                  ⏳ Due: {new Date(announcement.deadline).toLocaleDateString()}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex justify-between items-center text-xs text-gray-400 pt-3 border-t border-gray-100">
-                              <div className="flex flex-col gap-1">
-                                <span>Posted by {announcement.author?.name || announcement.author?.username || 'Club Leadership'}</span>
-                                <span>{new Date(announcement.createdAt).toLocaleString()}</span>
-                              </div>
-                              
-                              <div className="flex items-center gap-3">
-                                {(user?.isAdmin || isCoordinator || isLeader) && announcement.requiresAcknowledgement && (
-                                  <span className="text-indigo-600 font-semibold bg-indigo-50 px-2 py-1 rounded-md">
-                                    {announcement.acknowledgementCount || 0} Acknowledged
-                                  </span>
-                                )}
-                                {announcement.requiresAcknowledgement && !announcement.hasAcknowledged && (
-                                  <button 
-                                    onClick={() => handleAcknowledgeAnnouncement(announcement._id)}
-                                    className="bg-indigo-600 text-white px-4 py-1.5 rounded-lg font-semibold hover:bg-indigo-700 transition-colors shadow-sm"
-                                  >
-                                    Acknowledge
-                                  </button>
-                                )}
-                                {announcement.requiresAcknowledgement && announcement.hasAcknowledged && (
-                                  <span className="text-green-600 font-bold flex items-center gap-1">
-                                    <CheckCircle className="w-4 h-4" /> Acknowledged
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {activeWorkspaceTab === 'handover' && (
-                  <div className="mb-6 space-y-6">
-                    <div className="flex justify-between items-center mb-4">
-                      <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-                        <BookOpen className="w-5 h-5 text-indigo-600" /> Leadership Handover & Continuity
-                      </h3>
-                      {isLeader && (
-                        <button
-                          onClick={() => {
-                            setHandoverFormData({ termYear: '', achievements: '', challenges: '', lessonsLearned: '', recommendations: '', pendingDeadlines: '', keyRelationships: '' });
-                            setEditingHandover(null);
-                            setShowHandoverForm(true);
-                          }}
-                          className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
-                        >
-                          <Plus className="w-4 h-4" /> Create Handover Draft
-                        </button>
-                      )}
-                    </div>
-
-                    {showHandoverForm && (
-                      <form onSubmit={handleSaveHandover} className="p-5 bg-indigo-50 border border-indigo-100 rounded-2xl space-y-4 shadow-sm mb-6">
-                        <div className="flex justify-between items-center">
-                          <h4 className="font-bold text-indigo-900">{editingHandover ? 'Edit Handover Draft' : 'New Handover Draft'}</h4>
-                          <button type="button" onClick={() => setShowHandoverForm(false)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Term / Academic Year</label>
-                            <input
-                              type="text"
-                              value={handoverFormData.termYear}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, termYear: e.target.value })}
-                              placeholder="e.g. 2026/2027"
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              required
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Achievements (What did you accomplish?)</label>
-                            <textarea
-                              value={handoverFormData.achievements}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, achievements: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                              required
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Challenges (What obstacles did you face?)</label>
-                            <textarea
-                              value={handoverFormData.challenges}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, challenges: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Lessons Learned</label>
-                            <textarea
-                              value={handoverFormData.lessonsLearned}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, lessonsLearned: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Recommendations for Incoming Leadership</label>
-                            <textarea
-                              value={handoverFormData.recommendations}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, recommendations: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                              required
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Pending Deadlines</label>
-                            <textarea
-                              value={handoverFormData.pendingDeadlines}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, pendingDeadlines: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Key Relationships / Contacts</label>
-                            <textarea
-                              value={handoverFormData.keyRelationships}
-                              onChange={e => setHandoverFormData({ ...handoverFormData, keyRelationships: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                            />
-                          </div>
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                          <button type="button" onClick={() => setShowHandoverForm(false)} className="px-4 py-2 text-gray-500 hover:text-gray-700 text-sm font-semibold">Cancel</button>
-                          <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-semibold shadow-sm">Save Draft</button>
-                        </div>
-                      </form>
-                    )}
-
-                    {handoversLoading ? (
-                      <div className="text-center py-8 text-gray-500 text-sm animate-pulse">Loading handovers...</div>
-                    ) : clubHandovers.length === 0 ? (
-                      <div className="text-center py-12 bg-gray-50 rounded-2xl border border-gray-100">
-                        <BookOpen className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-                        <p className="text-gray-500 text-sm font-medium">No handover records found.</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-6">
-                        {clubHandovers.map(handover => (
-                          <div key={handover._id} className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex flex-col gap-4 relative overflow-hidden group">
-                            {/* Status Badge */}
-                            <div className="absolute top-6 right-6 flex gap-2">
-                              <span className={`px-2.5 py-1 text-[10px] font-black uppercase rounded-full tracking-wide flex items-center gap-1 shadow-sm
-                                ${handover.status === 'ACCEPTED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
-                                  handover.status === 'SUBMITTED' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
-                                  'bg-slate-100 text-slate-600 border border-slate-200'}`}
-                              >
-                                {handover.status}
-                              </span>
-                            </div>
-
-                            <div className="mb-2">
-                              <h4 className="text-xl font-bold text-gray-900">{handover.termYear || 'Handover Report'}</h4>
-                              <p className="text-xs text-gray-500 mt-1">
-                                Outgoing: <span className="font-semibold text-gray-700">{handover.outgoingPresident?.name || 'Unknown'}</span>
-                                {handover.incomingPresident && (
-                                  <> → Incoming: <span className="font-semibold text-gray-700">{handover.incomingPresident?.name}</span></>
-                                )}
-                              </p>
-                              <p className="text-[10px] text-gray-400 mt-0.5">Created: {new Date(handover.createdAt).toLocaleDateString()}</p>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              <div className="bg-emerald-50/50 rounded-xl p-4 border border-emerald-100/50">
-                                <h5 className="text-xs font-bold text-emerald-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><Award className="w-3.5 h-3.5"/> Achievements</h5>
-                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.achievements || 'None recorded'}</p>
-                              </div>
-                              <div className="bg-rose-50/50 rounded-xl p-4 border border-rose-100/50">
-                                <h5 className="text-xs font-bold text-rose-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5"/> Challenges</h5>
-                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.challenges || 'None recorded'}</p>
-                              </div>
-                              <div className="bg-indigo-50/50 rounded-xl p-4 border border-indigo-100/50">
-                                <h5 className="text-xs font-bold text-indigo-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><BookOpen className="w-3.5 h-3.5"/> Lessons Learned</h5>
-                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.lessonsLearned || 'None recorded'}</p>
-                              </div>
-                              <div className="bg-amber-50/50 rounded-xl p-4 border border-amber-100/50">
-                                <h5 className="text-xs font-bold text-amber-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><CheckCircle className="w-3.5 h-3.5"/> Recommendations</h5>
-                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.recommendations || 'None recorded'}</p>
-                              </div>
-                              {handover.pendingDeadlines && (
-                                <div className="bg-orange-50/50 rounded-xl p-4 border border-orange-100/50 md:col-span-2">
-                                  <h5 className="text-xs font-bold text-orange-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5"/> Pending Deadlines</h5>
-                                  <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.pendingDeadlines}</p>
-                                </div>
-                              )}
-                              {handover.keyRelationships && (
-                                <div className="bg-blue-50/50 rounded-xl p-4 border border-blue-100/50 md:col-span-2">
-                                  <h5 className="text-xs font-bold text-blue-800 uppercase tracking-wider mb-2 flex items-center gap-1.5"><Users className="w-3.5 h-3.5"/> Key Relationships & Contacts</h5>
-                                  <p className="text-sm text-gray-700 whitespace-pre-wrap">{handover.keyRelationships}</p>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Aggregated Operational Summary (Day 1 Briefing) */}
-                            {handover.status === 'ACCEPTED' && (
-                              <div className="mt-4 pt-4 border-t border-gray-100">
-                                <h5 className="text-sm font-bold text-gray-900 mb-3">Live Continuity Summary</h5>
-                                <p className="text-xs text-gray-500 mb-4">Current operational state derived from active club systems.</p>
-                                <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-gray-200">
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{clubProjects.filter(p => p.status === 'active').length}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Active Projects</span>
-                                  </div>
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{Array.isArray(selectedClubDetails?.events) ? selectedClubDetails.events.filter(e => e.status === 'approved' || e.status === 'ongoing').length : 0}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Upcoming Events</span>
-                                  </div>
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{selectedClubDetails?.budget?.allocated - selectedClubDetails?.budget?.spent || 0}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Remaining Budget</span>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* Actions */}
-                            <div className="flex justify-end gap-3 mt-2">
-                              {handover.status === 'DRAFT' && handover.outgoingPresident?._id === user?._id && (
-                                <>
-                                  <button onClick={() => {
-                                    setEditingHandover(handover);
-                                    setHandoverFormData({
-                                      termYear: handover.termYear || '',
-                                      achievements: handover.achievements || '',
-                                      challenges: handover.challenges || '',
-                                      lessonsLearned: handover.lessonsLearned || '',
-                                      recommendations: handover.recommendations || '',
-                                      pendingDeadlines: handover.pendingDeadlines || '',
-                                      keyRelationships: handover.keyRelationships || ''
-                                    });
-                                    setShowHandoverForm(true);
-                                  }} className="px-4 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors">
-                                    Edit Draft
-                                  </button>
-                                  <button onClick={() => handleSubmitHandover(handover._id)} className="px-4 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm">
-                                    Submit Handover
-                                  </button>
-                                </>
-                              )}
-                              
-                              {handover.status === 'SUBMITTED' && (isLeader || isCoordinator || user?.isAdmin) && (
-                                <button onClick={() => handleAcceptHandover(handover._id)} className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-sm flex items-center gap-1.5">
-                                  <CheckCircle className="w-3.5 h-3.5" /> Accept Handover
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {activeWorkspaceTab === 'renewal' && (
-                  <div className="mb-6 space-y-6">
-                    <div className="flex justify-between items-center mb-4">
-                      <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-                        <CheckCircle className="w-5 h-5 text-indigo-600" /> Annual Club Renewal
-                      </h3>
-                      {isLeader && (
-                        <button
-                          onClick={() => {
-                            setRenewalFormData({ academicYear: '', operatingIntent: false, presidentConfirmation: false, notes: '' });
-                            setEditingRenewal(null);
-                            setShowRenewalForm(true);
-                          }}
-                          className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
-                        >
-                          <Plus className="w-4 h-4" /> Start Renewal Application
-                        </button>
-                      )}
-                    </div>
-
-                    {showRenewalForm && (
-                      <form onSubmit={handleSaveRenewal} className="p-5 bg-indigo-50 border border-indigo-100 rounded-2xl space-y-4 shadow-sm mb-6">
-                        <div className="flex justify-between items-center">
-                          <h4 className="font-bold text-indigo-900">{editingRenewal ? 'Edit Renewal Draft' : 'New Renewal Application'}</h4>
-                          <button type="button" onClick={() => setShowRenewalForm(false)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Academic Year</label>
-                            <input
-                              type="text"
-                              value={renewalFormData.academicYear}
-                              onChange={e => setRenewalFormData({ ...renewalFormData, academicYear: e.target.value })}
-                              placeholder="e.g. 2026/2027"
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              required
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-semibold text-indigo-900 mb-1">Additional Notes</label>
-                            <textarea
-                              value={renewalFormData.notes}
-                              onChange={e => setRenewalFormData({ ...renewalFormData, notes: e.target.value })}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-sm"
-                              rows="2"
-                              placeholder="Any context the coordinator should know..."
-                            />
-                          </div>
-                          <div className="md:col-span-2 space-y-2">
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={renewalFormData.operatingIntent}
-                                onChange={e => setRenewalFormData({ ...renewalFormData, operatingIntent: e.target.checked })}
-                                className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300"
-                              />
-                              <span className="text-sm text-gray-700">We intend to operate actively for this academic year.</span>
-                            </label>
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={renewalFormData.presidentConfirmation}
-                                onChange={e => setRenewalFormData({ ...renewalFormData, presidentConfirmation: e.target.checked })}
-                                className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300"
-                              />
-                              <span className="text-sm text-gray-700">I confirm that I am the active President and this application is accurate.</span>
-                            </label>
-                          </div>
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                          <button type="button" onClick={() => setShowRenewalForm(false)} className="px-4 py-2 text-gray-500 hover:text-gray-700 text-sm font-semibold">Cancel</button>
-                          <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-semibold shadow-sm">Save Draft</button>
-                        </div>
-                      </form>
-                    )}
-
-                    {renewalsLoading ? (
-                      <div className="text-center py-8 text-gray-500 text-sm animate-pulse">Loading renewals...</div>
-                    ) : clubRenewals.length === 0 ? (
-                      <div className="text-center py-12 bg-gray-50 rounded-2xl border border-gray-100">
-                        <CheckCircle className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-                        <p className="text-gray-500 text-sm font-medium">No renewal applications found.</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-6">
-                        {clubRenewals.map(renewal => (
-                          <div key={renewal._id} className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex flex-col gap-4 relative overflow-hidden group">
-                            <div className="absolute top-6 right-6 flex gap-2">
-                              <span className={`px-2.5 py-1 text-[10px] font-black uppercase rounded-full tracking-wide flex items-center gap-1 shadow-sm
-                                ${renewal.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
-                                  renewal.status === 'SUBMITTED' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
-                                  renewal.status === 'RETURNED' ? 'bg-rose-100 text-rose-800 border border-rose-200' :
-                                  'bg-slate-100 text-slate-600 border border-slate-200'}`}
-                              >
-                                {renewal.status}
-                              </span>
-                            </div>
-
-                            <div className="mb-2">
-                              <h4 className="text-xl font-bold text-gray-900">Renewal: {renewal.academicYear}</h4>
-                              <p className="text-[10px] text-gray-400 mt-0.5">Created: {new Date(renewal.createdAt).toLocaleDateString()}</p>
-                            </div>
-
-                            <div className="bg-indigo-50/50 rounded-xl p-4 border border-indigo-100/50">
-                               <p className="text-sm text-gray-700"><strong>Submitted by:</strong> {renewal.submittedBy?.name || 'Pending'}</p>
-                               <p className="text-sm text-gray-700"><strong>Notes:</strong> {renewal.notes || 'None'}</p>
-                               {renewal.coordinatorFeedback && (
-                                 <p className="text-sm text-rose-700 mt-2"><strong>Coordinator Feedback:</strong> {renewal.coordinatorFeedback}</p>
-                               )}
-                            </div>
-
-                            <div className="mt-4 pt-4 border-t border-gray-100">
-                                <h5 className="text-sm font-bold text-gray-900 mb-3">Live Operational Summary</h5>
-                                <p className="text-xs text-gray-500 mb-4">Current operational state derived from active club systems.</p>
-                                <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-gray-200">
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{clubProjects.length}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Total Projects</span>
-                                  </div>
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{Array.isArray(selectedClubDetails?.events) ? selectedClubDetails.events.length : (typeof selectedClubDetails?.events === 'number' ? selectedClubDetails.events : 0)}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Total Events</span>
-                                  </div>
-                                  <div className="min-w-[140px] bg-gray-50 rounded-xl p-3 border border-gray-100 flex flex-col items-center justify-center text-center">
-                                    <span className="text-2xl font-black text-gray-800">{selectedClubDetails?.members?.filter(m => m.status === 'approved').length || 0}</span>
-                                    <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Approved Members</span>
-                                  </div>
-                                </div>
-                            </div>
-
-                            <div className="flex justify-end gap-3 mt-2">
-                              {(renewal.status === 'DRAFT' || renewal.status === 'RETURNED') && isLeader && (
-                                <>
-                                  <button onClick={() => {
-                                    setEditingRenewal(renewal);
-                                    setRenewalFormData({
-                                      academicYear: renewal.academicYear || '',
-                                      operatingIntent: renewal.operatingIntent || false,
-                                      presidentConfirmation: renewal.presidentConfirmation || false,
-                                      notes: renewal.notes || ''
-                                    });
-                                    setShowRenewalForm(true);
-                                  }} className="px-4 py-1.5 text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors">
-                                    Edit Draft
-                                  </button>
-                                  <button onClick={() => handleSubmitRenewal(renewal._id)} className="px-4 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm">
-                                    Submit Renewal
-                                  </button>
-                                </>
-                              )}
-                              
-                              {renewal.status === 'SUBMITTED' && (isCoordinator || user?.isAdmin) && (
-                                <>
-                                  <button onClick={() => handleReturnRenewal(renewal._id)} className="px-4 py-1.5 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors shadow-sm">
-                                    Return with Feedback
-                                  </button>
-                                  <button onClick={() => handleApproveRenewal(renewal._id)} className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-sm flex items-center gap-1.5">
-                                    <CheckCircle className="w-3.5 h-3.5" /> Approve Renewal
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {activeWorkspaceTab === 'reports' && (
-                  <div className="mb-6">
-                    <h3 className="font-semibold text-gray-900 mb-4 flex items-center gap-2">
-                      <FileText className="w-5 h-5 text-purple-600" /> Reports &amp; Inbox
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Leader: Submit Activity Report */}
-                      {isLeader && (
-                        <div className="p-5 bg-purple-50 rounded-2xl border border-purple-100 flex flex-col gap-3">
-                          <h4 className="font-extrabold text-sm text-purple-900 flex items-center gap-2">📋 Activity Reports</h4>
-                          <p className="text-xs text-purple-700 leading-relaxed">Submit activity and annual reports for your club. Reports are reviewed by the Club Admin.</p>
-                          <button
-                            onClick={() => {
-                              setSelectedClub(selectedClubDetails);
-                              setReportFormData({ title: "", description: "", date: new Date().toISOString().split('T')[0], documentUrl: "", file: null, reportType: "ACTIVITY" });
-                              setShowReportModal(true);
-                            }}
-                            className="mt-auto bg-purple-600 hover:bg-purple-700 text-white px-5 py-2 rounded-xl font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5 w-fit"
-                          >
-                            <FileText className="w-4 h-4" /> Submit Activity Report
-                          </button>
-                        </div>
-                      )}
-                      {/* Leader / Admin: Review Member Submissions */}
-                      {(!isCoordinator && (user?.isAdmin || ((user?._id || user?.id) && (String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president) === String(user?._id || user?.id))))) && (
-                        <div className="p-5 bg-indigo-50 rounded-2xl border border-indigo-100 flex flex-col gap-3">
-                          <h4 className="font-extrabold text-sm text-indigo-900 flex items-center gap-2">📥 Member Submissions</h4>
-                          <p className="text-xs text-indigo-700 leading-relaxed">Review activity reports submitted by members of this club.</p>
-                          <button
-                            onClick={() => fetchManagerPendingReports(selectedClubDetails._id || selectedClubDetails.id)}
-                            className="mt-auto bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl font-bold text-xs transition-colors shadow-sm w-fit"
-                          >
-                            Review Member Submissions
-                          </button>
-                        </div>
-                      )}
-                      {/* Leader / Admin: Club Inbox */}
-                      {(user?.isAdmin || isCoordinator || ((user?._id || user?.id) && (String(selectedClubDetails?.leadership?.president?._id || selectedClubDetails?.leadership?.president) === String(user?._id || user?.id)))) && (
-                        <div className="p-5 bg-green-50 rounded-2xl border border-green-100 flex flex-col gap-3">
-                          <h4 className="font-extrabold text-sm text-green-900 flex items-center gap-2">📨 Club Inbox</h4>
-                          <p className="text-xs text-green-700 leading-relaxed">Read and respond to messages sent by students to this club's representative.</p>
-                          <button
-                            onClick={() => fetchInbox(selectedClubDetails._id || selectedClubDetails.id)}
-                            className="mt-auto bg-green-600 hover:bg-green-700 text-white px-5 py-2 rounded-xl font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5 w-fit"
-                          >
-                            <Mail className="w-4 h-4" /> Open Inbox
-                          </button>
-                        </div>
-                      )}
-                      {/* Non-leader: can message the rep */}
-                      {!isLeader && !isCoordinator && !user?.isAdmin && (
-                        <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 flex flex-col gap-3">
-                          <h4 className="font-extrabold text-sm text-gray-800 flex items-center gap-2">✉️ Contact the Club Rep</h4>
-                          <p className="text-xs text-gray-600 leading-relaxed">Have a question? Send a message to this club's representative through the club directory.</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Persistent Footer Actions */}
-                <div className="flex justify-end mt-8 border-t border-gray-100 pt-6">
-                  <button
-                    onClick={() => setShowClubDetails(false)}
-                    className="bg-gray-100 text-gray-700 px-8 py-2.5 rounded-xl hover:bg-gray-200 font-bold transition-colors">
-                    Close Workspace
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Restriction Reason Modal */}
         {showRestrictionModal && selectedMemberForAction && (
@@ -8524,15 +5582,23 @@ export function Clubs() {
                   <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
                     <p className="font-bold text-blue-800 mb-2">ATTACHED DOCUMENT:</p>
                     <a
-                      href={selectedReport.fileUrl ? `${apiService.baseURL}/reports/download/${selectedReport.fileUrl.split('/').pop()}` : (selectedReport.documentUrl || '#')}
-                      target="_blank"
-                      rel="noreferrer"
-                      download
+                      href={selectedReport.fileUrl ? '#' : (selectedReport.documentUrl || '#')}
+                      target={selectedReport.fileUrl ? undefined : '_blank'}
+                      rel={selectedReport.fileUrl ? undefined : 'noreferrer'}
                       className="text-blue-600 underline font-medium hover:text-blue-800"
-                      onClick={(e) => {
-                        if (!selectedReport.fileUrl && !selectedReport.documentUrl) {
+                      onClick={async (e) => {
+                        if (selectedReport.fileUrl) {
                           e.preventDefault();
-                          alert('Error: No file attached to this report.');
+                          try {
+                            await apiService.downloadReportFile(selectedReport.fileUrl, selectedReport.fileName);
+                          } catch (err) {
+                            toast.error(err.message || 'Failed to download report file.');
+                          }
+                          return;
+                        }
+                        if (!selectedReport.documentUrl) {
+                          e.preventDefault();
+                          toast.error('No file attached to this report.');
                         }
                       }}
                     >
@@ -8710,14 +5776,19 @@ export function Clubs() {
 
                                   {/* Download link if file attached */}
                                   {report.fileUrl && (
-                                    <a
-                                      href={`${apiService.baseURL}/reports/download/${report.fileUrl.split('/').pop()}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        try {
+                                          await apiService.downloadReportFile(report.fileUrl, report.fileName);
+                                        } catch (err) {
+                                          toast.error(err.message || 'Failed to download attachment');
+                                        }
+                                      }}
                                       className="inline-flex items-center gap-1.5 text-xs text-indigo-600 font-semibold hover:underline"
                                     >
                                       📎 Download Attachment
-                                    </a>
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -8762,14 +5833,19 @@ export function Clubs() {
                                     {activeDropdownId === report._id && (
                                       <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-2xl border border-gray-100 z-50 py-1 overflow-hidden">
                                         {report.fileUrl && (
-                                          <a
-                                            href={report.fileUrl ? `${apiService.baseURL}/reports/download/${report.fileUrl.split('/').pop()}` : '#'}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              try {
+                                                await apiService.downloadReportFile(report.fileUrl, report.fileName);
+                                              } catch (err) {
+                                                toast.error(err.message || 'Failed to download file');
+                                              }
+                                            }}
                                             className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors text-left"
                                           >
                                             <span>📄</span> Download File
-                                          </a>
+                                          </button>
                                         )}
                                         {(isLeader || isCoordinator || user?.isAdmin) && (
                                           <>
@@ -8943,7 +6019,7 @@ export function Clubs() {
           🏛️  UNIVERSITY REFERENCE TEMPLATES & ANNUAL SERVICE SAMPLES
           Visible to ALL logged-in users. Upload only for Admin/Coordinator.
           ══════════════════════════════════════════════════════════════════ */}
-      {user && (
+      {user && (user?.isAdmin || isCoordinator) && (
         <section className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
           {/* Section header */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">

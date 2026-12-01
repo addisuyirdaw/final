@@ -8,8 +8,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import toast from "react-hot-toast";
-
-const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "https://dbu-student-portal-2.onrender.com/api" : "http://localhost:5000/api")).replace(/\/api$/, "");
+import { API_ORIGIN as API_BASE } from "../../services/api";
 
 export const Dormitory = () => {
   const { user } = useAuth();

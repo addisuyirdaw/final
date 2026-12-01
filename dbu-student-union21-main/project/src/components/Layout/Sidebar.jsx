@@ -2,6 +2,9 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
+  Home,
+  Compass,
+  Layers,
   LayoutDashboard,
   Megaphone,
   Users,
@@ -14,10 +17,9 @@ import {
   Landmark,
   Wallet,
   Award,
-  ChevronLeft,
-  ChevronRight,
   X,
   Bell,
+  User,
   LogOut,
   Shield
 } from "lucide-react";
@@ -47,19 +49,114 @@ export function Sidebar({
     setIsMobileOpen(false);
   };
 
-  // Navigation Groups Definition
-  const navigationGroups = [
+  const userIdentifier = (user ? user.studentId || user.username || "" : "").toLowerCase().trim();
+
+  const isInstitutionalRole = Boolean(
+    user &&
+      (user.isAdmin === true ||
+        [
+          "admin",
+          "system_admin",
+          "clubs_coordinator",
+          "academic_affairs",
+          "council_president",
+          "council_secretary",
+          "audit_finance",
+          "electoral_admin",
+          "asmerach_committee"
+        ].includes(user.role) ||
+        ["dbu10101020", "dbu10101030", "dbu10101040", "dbu10101021", "dbu10101011"].includes(
+          userIdentifier
+        ))
+  );
+
+  const isGenericClubPresident = Boolean(
+    user &&
+      user.role === "president" &&
+      user.isAdmin !== true &&
+      userIdentifier !== "dbu10101020" &&
+      userIdentifier !== "dbu10101030"
+  );
+
+  const isClubSpecificRole = Boolean(
+    user &&
+      !["dbu10101020", "dbu10101030"].includes(userIdentifier) &&
+      (isGenericClubPresident ||
+        [
+          "club_admin",
+          "clubs_coordinator",
+          "club_coordinator",
+          "club_leader",
+          "CLUB_ADMIN",
+          "clubAdmin",
+          "CLUB_REP",
+          "club_rep"
+        ].includes(user.role) ||
+        Boolean(user.clubId) ||
+        Boolean(user.club) ||
+        userIdentifier === "dbu10101040")
+  );
+
+  const canAccessFinancialRoutes = Boolean(
+    user &&
+      (user.isAdmin === true ||
+        ["admin", "system_admin", "clubs_coordinator", "council_president", "council_secretary", "audit_finance"].includes(
+          user.role
+        ))
+  );
+
+  const studentNavigationGroups = [
+    {
+      group: "MENU",
+      items: [
+        { name: "Home", href: "/dashboard", icon: Home },
+        { name: "Discover Clubs", href: "/clubs", icon: Compass },
+        { name: "My Clubs", href: "/my-clubs", icon: Layers },
+        { name: "Events", href: "/events", icon: Calendar },
+        { name: "Notifications", href: "/notifications", icon: Bell, badge: totalNotifications },
+        { name: "Profile", href: "/profile", icon: User }
+      ]
+    },
+    ...(isClubSpecificRole && !isInstitutionalRole
+      ? [
+          {
+            group: "CLUB LEADERSHIP",
+            items: [
+              {
+                name: "Manage Assigned Club",
+                href: user?.clubId ? `/clubs/${user.clubId}/manage` : "/my-clubs",
+                icon: Shield
+              }
+            ]
+          }
+        ]
+      : []),
+    {
+      group: "CAMPUS",
+      items: [
+        { name: "Announcements", href: "/latest", icon: Megaphone },
+        { name: "Elections", href: "/elections", icon: Vote },
+        { name: "Attendance", href: "/attendance", icon: UserCheck },
+        { name: "Transcript", href: "/transcript", icon: GraduationCap },
+        { name: "Cross-Campus Hub", href: "/cross-campus", icon: Building2 }
+      ]
+    }
+  ];
+
+  const institutionalNavigationGroups = [
     {
       group: "OVERVIEW",
       items: [
         { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-        { name: "Latest Announcements", href: "/latest", icon: Megaphone }
+        { name: "Latest Announcements", href: "/latest", icon: Megaphone },
+        { name: "Notifications", href: "/notifications", icon: Bell, badge: totalNotifications }
       ]
     },
     {
       group: "STUDENT LIFE",
       items: [
         { name: "Clubs & Organizations", href: "/clubs", icon: Users },
+        { name: "My Clubs", href: "/my-clubs", icon: Layers },
         { name: "Events", href: "/events", icon: Calendar },
         { name: "Cross-Campus Hub", href: "/cross-campus", icon: Building2 },
         { name: "Elections", href: "/elections", icon: Vote }
@@ -70,32 +167,55 @@ export function Sidebar({
       items: [
         { name: "Attendance", href: "/attendance", icon: UserCheck },
         { name: "Transcript", href: "/transcript", icon: GraduationCap },
-        { name: "Services", href: "/services", icon: HelpCircle }
+        { name: "Services", href: "/services", icon: HelpCircle },
+        { name: "Profile", href: "/profile", icon: User }
       ]
     },
     {
       group: "ADMINISTRATION",
       items: [
         { name: "Union & Leadership", href: "/union", icon: Landmark },
-        { name: "Budget", href: "/budget", icon: Wallet },
-        { name: "Grants", href: "/grants", icon: Award }
+        ...(canAccessFinancialRoutes
+          ? [
+              { name: "Budget", href: "/budget", icon: Wallet },
+              { name: "Grants", href: "/grants", icon: Award }
+            ]
+          : [])
       ]
     }
   ];
 
+  const navigationGroups = isInstitutionalRole
+    ? institutionalNavigationGroups
+    : studentNavigationGroups;
+
   // Helper to check active route
   const isItemActive = (href) => {
-    if (href === "/dashboard") {
+    const cleanHref = href.split("?")[0];
+    if (cleanHref.includes("/manage")) {
+      return /^\/clubs\/[^/]+\/manage/.test(location.pathname);
+    }
+    if (cleanHref === "/dashboard") {
       return location.pathname === "/dashboard";
     }
-    if (href === "/union") {
+    if (cleanHref === "/clubs") {
+      return (
+        location.pathname === "/clubs" ||
+        (location.pathname.startsWith("/clubs/") &&
+          !/^\/clubs\/[^/]+\/manage/.test(location.pathname))
+      );
+    }
+    if (cleanHref === "/union") {
       return location.pathname === "/union" || location.pathname === "/student-union";
     }
-    return location.pathname === href || (href !== "/" && location.pathname.startsWith(href));
+    return (
+      location.pathname === cleanHref ||
+      (cleanHref !== "/" && location.pathname.startsWith(`${cleanHref}/`))
+    );
   };
 
   // User details & role calculation
-  const userName = user?.name || "Clubs Admin";
+  const userName = user?.name || "Student";
   const userRole = user?.isAdmin
     ? "Admin"
     : user?.role
@@ -108,7 +228,7 @@ export function Sidebar({
     .map((n) => n[0])
     .join("")
     .slice(0, 2)
-    .toUpperCase() || "CA";
+    .toUpperCase() || "ST";
 
   const canAccessAdminPanel = Boolean(
     user &&
@@ -122,9 +242,11 @@ export function Sidebar({
 
   const canAccessPresident = Boolean(
     user &&
-      (["dbu10101020", "dbu10101030"].includes((user.studentId || user.username || "").toLowerCase().trim()) ||
-        user.role === "president" ||
-        user.role === "council_president")
+      (["dbu10101020", "dbu10101030"].includes(userIdentifier) ||
+        user.role === "council_president" ||
+        user.role === "electoral_admin" ||
+        user.role === "asmerach_committee") &&
+      !isClubSpecificRole
   );
 
   return (
@@ -173,19 +295,6 @@ export function Sidebar({
             )}
           </Link>
 
-          {/* Desktop Collapse/Expand Toggle Button */}
-          {isExpanded && (
-            <button
-              type="button"
-              onClick={() => setIsExpanded(false)}
-              className="hidden xl:inline-flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-sky-700 hover:bg-sky-50 transition-colors focus:outline-hidden"
-              title="Collapse Sidebar"
-              aria-label="Collapse Sidebar"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-          )}
-
           {/* Mobile Close Button */}
           <button
             type="button"
@@ -196,21 +305,6 @@ export function Sidebar({
             <X className="w-5 h-5" />
           </button>
         </div>
-
-        {/* ── Expand Button when Collapsed (Desktop only) ── */}
-        {!isExpanded && (
-          <div className="hidden xl:flex justify-center py-2 border-b border-slate-100 bg-slate-50/30">
-            <button
-              type="button"
-              onClick={() => setIsExpanded(true)}
-              className="p-1 rounded-md text-slate-400 hover:text-sky-700 hover:bg-sky-50 transition-colors"
-              title="Expand Sidebar"
-              aria-label="Expand Sidebar"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
 
         {/* ── Navigation Items List ── */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2 space-y-4 scrollbar-thin scrollbar-thumb-slate-200">
@@ -251,6 +345,18 @@ export function Sidebar({
                     {isExpanded && (
                       <span className="truncate flex-1 tracking-tight">
                         {item.name}
+                      </span>
+                    )}
+
+                    {item.badge > 0 && isExpanded && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-red-500 text-white"
+                        }`}
+                      >
+                        {item.badge > 99 ? "99+" : item.badge}
                       </span>
                     )}
 

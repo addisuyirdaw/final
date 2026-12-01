@@ -1,11 +1,15 @@
 const { body, validationResult } = require('express-validator');
 
-// Handle validation errors
+// Handle validation errors (never log sensitive credential fields)
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
+    const sanitizedBody = { ...(req.body || {}) };
+    for (const key of ['password', 'currentPassword', 'newPassword', 'confirmPassword', 'token', 'resetToken']) {
+      if (key in sanitizedBody) sanitizedBody[key] = '[REDACTED]';
+    }
     console.log('--- VALIDATION FAILED ---');
-    console.log('Body:', JSON.stringify(req.body, null, 2));
+    console.log('Body:', JSON.stringify(sanitizedBody, null, 2));
     console.log('Errors:', JSON.stringify(errors.array(), null, 2));
     return res.status(400).json({
       success: false,

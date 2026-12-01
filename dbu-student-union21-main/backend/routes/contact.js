@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const Contact = require('../models/Contact');
 const { protect, adminOnly } = require('../middleware/auth');
 const { validateContact } = require('../middleware/validation');
@@ -7,14 +8,22 @@ const nodemailer = require('nodemailer');
 
 const router = express.Router();
 
+const escapeHtml = (str) =>
+  String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 // Email transporter configuration
 const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 587,
-  secure: false, // true for 465, false for other ports
+  host: process.env.SMTP_HOST || process.env.EMAIL_HOST || 'smtp.gmail.com',
+  port: parseInt(process.env.SMTP_PORT || process.env.EMAIL_PORT || '587', 10),
+  secure: process.env.SMTP_SECURE === 'true',
   auth: {
     user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASSWORD
+    pass: process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS
   }
 });
 
@@ -62,32 +71,32 @@ router.post('/', validateContact, async (req, res) => {
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
                 <td style="padding: 10px 0; font-weight: bold; color: #555; width: 30%;">Name:</td>
-                <td style="padding: 10px 0; color: #333;">${name}</td>
+                <td style="padding: 10px 0; color: #333;">${escapeHtml(name)}</td>
               </tr>
               <tr>
                 <td style="padding: 10px 0; font-weight: bold; color: #555;">Email:</td>
-                <td style="padding: 10px 0; color: #333;"><a href="mailto:${email}" style="color: #2563eb; text-decoration: none;">${email}</a></td>
+                <td style="padding: 10px 0; color: #333;"><a href="mailto:${escapeHtml(email)}" style="color: #2563eb; text-decoration: none;">${escapeHtml(email)}</a></td>
               </tr>
               <tr>
                 <td style="padding: 10px 0; font-weight: bold; color: #555;">Category:</td>
-                <td style="padding: 10px 0; color: #333;">${mappedCategory}</td>
+                <td style="padding: 10px 0; color: #333;">${escapeHtml(mappedCategory)}</td>
               </tr>
               <tr>
                 <td style="padding: 10px 0; font-weight: bold; color: #555;">Subject:</td>
-                <td style="padding: 10px 0; color: #333;">${subject || 'Contact Inquiry'}</td>
+                <td style="padding: 10px 0; color: #333;">${escapeHtml(subject || 'Contact Inquiry')}</td>
               </tr>
             </table>
 
             <div style="margin-top: 20px;">
               <p style="font-weight: bold; color: #555; margin-bottom: 10px;">Message:</p>
               <div style="background-color: #f0f4f8; padding: 15px; border-radius: 6px; border-left: 4px solid #2563eb; color: #333; line-height: 1.6;">
-                ${message.replace(/\n/g, '<br>')}
+                ${escapeHtml(message).replace(/\n/g, '<br>')}
               </div>
             </div>
             
             <div style="margin-top: 30px; text-align: center; font-size: 12px; color: #999;">
               <p>This message was sent via the DBU Student Council Portal Contact Form.</p>
-              <p>IP Address: ${req.ip}</p>
+              <p>IP Address: ${escapeHtml(req.ip)}</p>
             </div>
           </div>
         </div>
@@ -96,7 +105,7 @@ router.post('/', validateContact, async (req, res) => {
 
     // Try to send email but don't block response if it fails
     try {
-      if (senderEmail && process.env.EMAIL_PASSWORD) {
+      if (senderEmail && (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS)) {
         await transporter.sendMail(mailOptions);
         console.log(`[Contact] Email sent successfully to ${recipientEmail}`);
       } else {

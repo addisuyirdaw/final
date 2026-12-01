@@ -279,8 +279,7 @@ router.post("/login", validateUserLogin, async (req, res) => {
 		return res.status(500).json({
 			success: false,
 			message: "Server error during login",
-			error: error.message,
-			stack: error.stack
+			...(process.env.NODE_ENV === "development" && { error: error.message, stack: error.stack }),
 		});
 	}
 });
@@ -585,28 +584,21 @@ router.post("/forgot-password", async (req, res) => {
 			});
 		}
 
-		// Search by email OR by username (case-insensitive)
+		// Search by email OR by username (case-insensitive, regex-escaped)
+		const safeLookup = lookup.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const user = await User.findOne({
 			$or: [
-				{ email: { $regex: new RegExp(`^${lookup}$`, 'i') } },
-				{ username: { $regex: new RegExp(`^${lookup}$`, 'i') } },
+				{ email: { $regex: new RegExp(`^${safeLookup}$`, 'i') } },
+				{ username: { $regex: new RegExp(`^${safeLookup}$`, 'i') } },
 			]
 		});
 
-		console.log('🔎 User found:', user ? `${user.username} (${user.email || 'no email'})` : 'NOT FOUND');
+		const genericResetMsg = "If an account matching that identifier exists and has an email address on file, a password reset link has been sent.";
 
-		if (!user) {
-			return res.status(404).json({
-				success: false,
-				message: "No account found with that email or username. Check the spelling and try again.",
-			});
-		}
-
-		// Check user has an email address to send reset link to
-		if (!user.email) {
-			return res.status(400).json({
-				success: false,
-				message: "This account has no email address on file. Please contact the administrator to reset your password.",
+		if (!user || !user.email) {
+			return res.status(200).json({
+				success: true,
+				message: genericResetMsg,
 			});
 		}
 
@@ -618,10 +610,14 @@ router.post("/forgot-password", async (req, res) => {
 		user.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 minutes
 		await user.save({ validateBeforeSave: false });
 
-		// Build reset URL
-		const clientOrigin = req.headers.origin || 'http://localhost:5173';
+		// Build reset URL strictly from configured CLIENT_URL (or allowlisted origins)
+		const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+			.split(',')
+			.map((u) => u.trim().replace(/\/$/, ''))
+			.filter(Boolean);
+		const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/$/, '') : '';
+		const clientOrigin = allowedOrigins.includes(reqOrigin) ? reqOrigin : allowedOrigins[0];
 		const resetUrl = `${clientOrigin}/reset-password/${resetToken}`;
-		const isDev = process.env.NODE_ENV !== 'production';
 
 		// Build HTML email
 		const html = `
@@ -647,26 +643,23 @@ router.post("/forgot-password", async (req, res) => {
 				</div>
 			</div>`;
 
-		// Send email using the sendEmail helper
+		// Send email using the sendEmail helper; NEVER return resetUrl or resetToken in HTTP response
 		try {
-			console.log('📧 Sending reset email to:', user.email);
-			const info = await sendEmail({ to: user.email, subject: 'DBU Student Council - Password Reset Request', html });
-			console.log('✅ Reset email sent! ID:', info.messageId);
+			await sendEmail({ to: user.email, subject: 'DBU Student Council - Password Reset Request', html });
 
 			return res.status(200).json({
 				success: true,
-				message: `Password reset link sent to ${user.email}. Check your spam/junk folder too.`,
-				...(isDev && { resetUrl, devNote: 'Dev mode: use this link directly if email not received' }),
+				message: genericResetMsg,
 			});
 		} catch (emailError) {
 			console.error('❌ Reset email failed:', emailError.message);
+			user.resetPasswordToken = undefined;
+			user.resetPasswordExpire = undefined;
+			await user.save({ validateBeforeSave: false });
 
-			// Fallback: always return the reset link directly so students/testers are never blocked if SMTP fails
-			return res.status(200).json({
-				success: true,
-				message: 'Email delivery failed (SMTP not configured). Use the direct link below to reset your password.',
-				resetUrl,
-				devNote: 'SMTP failed — click the button below to reset directly',
+			return res.status(503).json({
+				success: false,
+				message: 'Unable to send password reset email at this time. Please try again later or contact an administrator.',
 			});
 		}
 
@@ -703,10 +696,20 @@ router.put("/reset-password/:resetToken", async (req, res) => {
 			});
 		}
 
-		// Set new password
+		if (!req.body.password || String(req.body.password).length < 8) {
+			return res.status(400).json({
+				success: false,
+				message: "New password must be at least 8 characters",
+			});
+		}
+
+		// Set new password & clear any failed-login lockout
 		user.password = req.body.password;
 		user.resetPasswordToken = undefined;
 		user.resetPasswordExpire = undefined;
+		user.loginAttempts = 0;
+		user.isLocked = false;
+		user.lockUntil = undefined;
 
 		await user.save();
 

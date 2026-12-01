@@ -162,14 +162,19 @@ export const ReportsInbox = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium flex items-center gap-3">
                         {report.fileUrl && (
-                          <a
-                            href={`${apiService.baseURL}/reports/download/${report.fileUrl.split('/').pop()}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiService.downloadReportFile(report.fileUrl, report.fileName);
+                              } catch (err) {
+                                toast.error(err.message || 'Failed to download report file');
+                              }
+                            }}
                             className="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 px-3 py-1.5 rounded font-bold transition-colors shadow-sm inline-flex items-center gap-1"
                           >
                             <span>{getFileIcon(report.fileUrl)}</span> Download Attachment
-                          </a>
+                          </button>
                         )}
                         {report.documentUrl && !report.fileUrl && (
                           <a
@@ -225,14 +230,30 @@ export const ReportsInbox = () => {
 
             <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-200 mb-6">
               <p className="font-bold text-blue-800 mb-2">ATTACHED DOCUMENT:</p>
-              <a
-                href={selectedReport.fileUrl ? `${apiService.baseURL}/reports/download/${selectedReport.fileUrl.split('/').pop()}` : selectedReport.documentUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-blue-600 underline font-medium hover:text-blue-800"
-              >
-                📎 Click here to safely open/download the report file
-              </a>
+              {selectedReport.fileUrl ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await apiService.downloadReportFile(selectedReport.fileUrl, selectedReport.fileName);
+                    } catch (err) {
+                      toast.error(err.message || 'Failed to download report file');
+                    }
+                  }}
+                  className="text-blue-600 underline font-medium hover:text-blue-800"
+                >
+                  📎 Click here to safely open/download the report file
+                </button>
+              ) : (
+                <a
+                  href={selectedReport.documentUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-blue-600 underline font-medium hover:text-blue-800"
+                >
+                  📎 Click here to safely open/download the report file
+                </a>
+              )}
             </div>
 
             <form onSubmit={handleReview}>

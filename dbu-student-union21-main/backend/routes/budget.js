@@ -64,8 +64,8 @@ router.get('/ledger', optionalAuth, async (req, res) => {
       Transaction.countDocuments(query),
     ]);
 
-    // Financial calculations across all transactions in database
-    const allTransactions = await Transaction.find({}).lean();
+    // Financial calculations across CONFIRMED transactions only (exclude PENDING / CANCELLED)
+    const confirmedTransactions = await Transaction.find({ status: 'CONFIRMED' }).lean();
 
     let totalAllocated = 0;
     let totalDonations = 0;
@@ -79,7 +79,7 @@ router.get('/ledger', optionalAuth, async (req, res) => {
       GRANT_DISBURSEMENT: 0,
     };
 
-    allTransactions.forEach((t) => {
+    confirmedTransactions.forEach((t) => {
       const amt = t.amount || 0;
       if (t.category === 'ALLOCATION') {
         totalAllocated += amt;
@@ -110,7 +110,7 @@ router.get('/ledger', optionalAuth, async (req, res) => {
         totalDonations,
         totalExpenses,
         totalGrantsDisbursed,
-        totalTransactionsCount: allTransactions.length,
+        totalTransactionsCount: confirmedTransactions.length,
         categoryBreakdown,
       },
       pagination: {
@@ -137,10 +137,10 @@ router.get('/ledger', optionalAuth, async (req, res) => {
 router.post('/transactions', protect, async (req, res) => {
   try {
     const isPrivileged =
-      req.user.role === 'admin' ||
-      ['CLUB_ADMIN', 'clubAdmin', 'club_admin', 'admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'president'].includes(
+      req.user.isAdmin === true ||
+      ['CLUB_ADMIN', 'clubAdmin', 'club_admin', 'admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(
         req.user.role
-      ) || req.user.isAdmin;
+      );
 
     if (!isPrivileged) {
       return res.status(403).json({

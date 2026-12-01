@@ -4,7 +4,37 @@ import React from "react";
 import { Link } from "react-router-dom";
 import "../../app.css";
 
-export function Footer() {
+export function Footer({ compact = false }) {
+	if (compact) {
+		return (
+			<footer className="bg-white border-t border-slate-200/80 text-slate-500">
+				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+					<p>
+						&copy; {new Date().getFullYear()} TemariNet &middot; Debre Berhan University Student Union
+					</p>
+					<div className="flex items-center gap-4 font-medium">
+						<Link to="/clubs" className="hover:text-sky-700 transition-colors">
+							Clubs
+						</Link>
+						<Link to="/events" className="hover:text-sky-700 transition-colors">
+							Events
+						</Link>
+						<Link to="/services" className="hover:text-sky-700 transition-colors">
+							Services
+						</Link>
+						<a
+							href="https://www.dbu.edu.et/"
+							target="_blank"
+							rel="noreferrer"
+							className="hover:text-sky-700 transition-colors">
+							DBU Site
+						</a>
+					</div>
+				</div>
+			</footer>
+		);
+	}
+
 	return (
 		<footer className="bg-gray-900 text-white">
 			<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
