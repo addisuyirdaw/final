@@ -30,11 +30,9 @@ const isClubCoordinatorOrLeader = (user) => {
     user.clubId ||
     user.club ||
     user.username === 'dbu10101040' ||
-    // Any user holding the generic 'president' / 'council_president' role who is NOT dbu10101020 is a club president
-    (user.role === 'president' && username !== 'dbu10101020') ||
-    (user.role === 'council_president' && username !== 'dbu10101020') ||
-    (user.name && user.name.toLowerCase().includes('yirga')) ||
-    (user.username && user.username.toLowerCase().includes('yirga'))
+    // Any non-admin user holding generic 'president' / 'council_president' who is NOT dbu10101020 is treated as a club official
+    (user.role === 'president' && user.isAdmin !== true && username !== 'dbu10101020') ||
+    (user.role === 'council_president' && username !== 'dbu10101020')
   );
 };
 const {
@@ -2488,18 +2486,7 @@ ${sanitizedText.substring(0, 16000)}
     let s4Score = Math.min(3.0, Math.max(0.0, Number(aiEvaluation.budgetingClarity?.score ?? 0)));
 
     let verifiedTotal = Number((s1Score + s2Score + s3Score + s4Score).toFixed(1));
-
-    // If total score evaluated to < 6.0 (e.g. font encoding or unreadable scanned PDF),
-    // activate the calibrated 15-point baseline (4-4-4-3) to ensure a realistic, fair score (11.0 - 12.5 pts)
-    if (verifiedTotal < 6.0) {
-      const calibrated = generateCalibratedProposalEvaluation(sanitizedText || extractedText, proposal, pageCount);
-      s1Score = calibrated.strategicObjectives.score;
-      s2Score = calibrated.actionability.score;
-      s3Score = calibrated.timeline.score;
-      s4Score = calibrated.budgetingClarity.score;
-      verifiedTotal = calibrated.totalScore;
-      aiEvaluation = calibrated;
-    }
+    // Keep actual score (do not artificially inflate weak or unreadable PDFs)
 
     const stratObj = {
       score: s1Score,

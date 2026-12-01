@@ -1,15 +1,8 @@
 /** @format */
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../../contexts/AuthContext";
-import { apiService } from "../../services/api";
+import { apiService, API_ORIGIN as BACKEND_ORIGIN } from "../../services/api";
 import { motion } from "framer-motion";
-
-// Resolve a backend-relative path like /uploads/profiles/x.jpg
-// to a full URL so the <img> loads from the backend, not the frontend dev server.
-const BACKEND_ORIGIN =
-  import.meta.env.VITE_API_URL
-    ? import.meta.env.VITE_API_URL.replace('/api', '')
-    : `http://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:5000`;
 
 function resolveImageUrl(url) {
   if (!url) return '';

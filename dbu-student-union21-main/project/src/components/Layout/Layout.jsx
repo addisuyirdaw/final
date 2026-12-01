@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { Sidebar } from "./Sidebar";
+import { MobileBottomNav } from "./MobileBottomNav";
 import { TopHeader } from "./TopHeader";
 import { Header } from "./Header";
 import { Footer } from "./Footer";
@@ -72,9 +73,8 @@ function AuthenticatedLayout({ children }) {
 
       {/* ── Main Content Area (Adjusted for Sidebar Width on Desktop) ── */}
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${
-          isSidebarExpanded ? "xl:pl-64" : "xl:pl-16"
-        }`}
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${isSidebarExpanded ? "xl:pl-64" : "xl:pl-16"
+          }`}
       >
         {/* ── Clean Minimal Utility Top Header ── */}
         <TopHeader
@@ -85,13 +85,18 @@ function AuthenticatedLayout({ children }) {
         />
 
         {/* ── Page Content ── */}
-        <main className="flex-1 w-full min-w-0">
+        <main className="flex-1 w-full min-w-0 pb-20 xl:pb-0">
           {children}
         </main>
 
         {/* ── University Portal Footer ── */}
-        <Footer />
+        <div className="pb-16 xl:pb-0">
+          <Footer compact />
+        </div>
       </div>
+
+      {/* ── Mobile Bottom Navigation ── */}
+      <MobileBottomNav />
     </div>
   );
 }

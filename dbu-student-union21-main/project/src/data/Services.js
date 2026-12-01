@@ -1,10 +1,10 @@
 export const services = [
   {
     id: "service_1",
-    nameEn: "Student Din",
+    nameEn: "Student Dean",
     hierarchy: 1,
     description: "Overall student affairs oversight and university liaison",
-    contact: "studentdin@dbu.edu.et",
+    contact: "studentdean@dbu.edu.et",
     responsibilities: [
       "University-Student Union liaison",
       "Policy oversight and implementation",

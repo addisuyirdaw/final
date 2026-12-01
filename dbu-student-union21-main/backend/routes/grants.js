@@ -31,8 +31,8 @@ router.get('/', optionalAuth, async (req, res) => {
 
     // --- SENSITIVE DATA PROTECTION ---
     const isReviewer = req.user && (
-      req.user.isAdmin ||
-      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'president', 'system_admin'].includes(req.user.role)
+      req.user.isAdmin === true ||
+      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(req.user.role)
     );
 
     if (!isReviewer) {
@@ -223,8 +223,8 @@ router.post('/apply', protect, async (req, res) => {
 router.patch('/:id/status', protect, async (req, res) => {
   try {
     const isPrivileged =
-      req.user.isAdmin ||
-      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'president'].includes(
+      req.user.isAdmin === true ||
+      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(
         req.user.role
       );
 
@@ -262,7 +262,14 @@ router.patch('/:id/status', protect, async (req, res) => {
     grant.reviewedAt = new Date();
 
     if (amountApproved !== undefined && !isNaN(parseFloat(amountApproved))) {
-      grant.amountApproved = Math.max(0, parseFloat(amountApproved));
+      const parsedAmount = parseFloat(amountApproved);
+      if (parsedAmount < 0 || parsedAmount > 1000000) {
+        return res.status(400).json({
+          success: false,
+          message: 'amountApproved must be between 0 and 1,000,000 ETB',
+        });
+      }
+      grant.amountApproved = parsedAmount;
     } else if (cleanStatus === 'APPROVED' && grant.amountApproved === 0) {
       grant.amountApproved = grant.amountRequested;
     }
@@ -314,20 +321,50 @@ router.patch('/:id/status', protect, async (req, res) => {
 
 // @desc    Get single micro-grant details
 // @route   GET /api/grants/:id
-// @access  Public / Authenticated
-router.get('/:id', async (req, res) => {
+// @access  Public (APPROVED/DISBURSED only, no PII) / Owner or Reviewer
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
+    const mongoose = require('mongoose');
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Micro-grant application not found',
+      });
+    }
+
     const grant = await MicroGrant.findById(req.params.id)
       .populate('applicantId', 'name username email department profileImage')
       .populate('universityId', 'name code location')
       .populate('clubId', 'name category image')
-      .populate('reviewedBy', 'name username role');
+      .populate('reviewedBy', 'name username role')
+      .lean();
 
     if (!grant) {
       return res.status(404).json({
         success: false,
         message: 'Micro-grant application not found',
       });
+    }
+
+    const isReviewer = Boolean(
+      req.user &&
+      (req.user.isAdmin === true ||
+        ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(req.user.role))
+    );
+    const requesterId = String(req.user?._id || req.user?.id || '');
+    const applicantId = String(grant.applicantId?._id || grant.applicantId || '');
+    const isOwner = Boolean(requesterId && applicantId && requesterId === applicantId);
+
+    if (!isReviewer && !isOwner) {
+      if (!['APPROVED', 'DISBURSED'].includes(grant.status)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. Only reviewers or the applicant can view non-public grant applications.',
+        });
+      }
+      if (grant.applicantId && typeof grant.applicantId === 'object') {
+        delete grant.applicantId.email;
+      }
     }
 
     res.json({

@@ -3,8 +3,6 @@ import React, { useState, useRef, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   Menu,
-  MapPin,
-  Mail,
   CircleUserRound,
   ExternalLink,
   Bell
@@ -47,8 +45,8 @@ export function TopHeader({
   return (
     <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200/80 shadow-2xs transition-colors">
       <div className="h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-        {/* ── Left Side: Hamburger Toggle + University Location ── */}
-        <div className="flex items-center gap-3 sm:gap-4">
+        {/* ── Left Side: Single Navigation Toggle ── */}
+        <div className="flex items-center">
           <button
             type="button"
             onClick={handleToggleSidebar}
@@ -58,22 +56,6 @@ export function TopHeader({
           >
             <Menu className="w-5 h-5" />
           </button>
-
-          {/* Location Information Badge */}
-          <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-50 px-3 py-1.5 rounded-full border border-slate-200/70 shadow-2xs">
-            <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-            <span>Debre Berhan, Amhara</span>
-          </div>
-
-          {/* Official University Contact */}
-          <a
-            href="mailto:pro@dbu.edu.et"
-            className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-sky-700 transition-colors"
-            title="Official University Contact"
-          >
-            <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>pro@dbu.edu.et</span>
-          </a>
         </div>
 
         {/* ── Right Side Utilities ── */}

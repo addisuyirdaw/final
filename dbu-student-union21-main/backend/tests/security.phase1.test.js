@@ -1,0 +1,520 @@
+/** @format */
+const request = require('supertest');
+const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+
+// Mock emailService BEFORE importing app so SMTP tests run cleanly offline
+jest.mock('../utils/emailService', () => ({
+  transporter: { verify: jest.fn() },
+  sendEmail: jest.fn(),
+  sendRepresentativeAppointmentEmail: jest.fn(),
+  sendMemberApprovalEmail: jest.fn(),
+  sendRestrictionEmail: jest.fn(),
+  sendUnrestrictionEmail: jest.fn(),
+}));
+
+const app = require('../server');
+const User = require('../models/User');
+const Club = require('../models/Club');
+const SystemConfig = require('../models/SystemConfig');
+const emailService = require('../utils/emailService');
+
+let mongod;
+let studentUser;
+let otherStudentUser;
+let adminUser;
+let presidentUser;
+let club;
+
+let studentToken;
+let otherStudentToken;
+let adminToken;
+let presidentToken;
+
+const signToken = (user) =>
+  jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '2h' });
+
+const makeUnsignedMockToken = (payload) => {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${header}.${body}.`;
+};
+
+beforeAll(async () => {
+  expect(process.env.NODE_ENV).toBe('test');
+  expect(process.env.MONGODB_URI).toBeUndefined();
+
+  mongod = await MongoMemoryServer.create();
+  await mongoose.connect(mongod.getUri());
+});
+
+afterAll(async () => {
+  await mongoose.connection.dropDatabase();
+  await mongoose.connection.close();
+  if (mongod) await mongod.stop();
+});
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  await mongoose.connection.db.dropDatabase();
+
+  const hashedPassword = await bcrypt.hash('TestPass123!', 10);
+
+  adminUser = await User.create({
+    name: 'System Admin',
+    username: 'dbu10101030',
+    email: 'sysadmin@dbu.edu.et',
+    password: hashedPassword,
+    role: 'admin',
+    isAdmin: true,
+    department: 'Administration',
+    year: '4th Year',
+    isActive: true,
+  });
+
+  presidentUser = await User.create({
+    name: 'Club President',
+    username: 'dbu20000001',
+    email: 'clubpres@dbu.edu.et',
+    password: hashedPassword,
+    role: 'student',
+    isAdmin: false,
+    department: 'Software Engineering',
+    year: '3rd Year',
+    isActive: true,
+  });
+
+  studentUser = await User.create({
+    name: 'Regular Student',
+    username: 'dbu20000002',
+    email: 'student1@dbu.edu.et',
+    password: hashedPassword,
+    role: 'student',
+    isAdmin: false,
+    department: 'Computer Science',
+    year: '2nd Year',
+    isActive: true,
+  });
+
+  otherStudentUser = await User.create({
+    name: 'Another Student',
+    username: 'dbu20000003',
+    email: 'student2@dbu.edu.et',
+    password: hashedPassword,
+    role: 'student',
+    isAdmin: false,
+    department: 'Information Systems',
+    year: '2nd Year',
+    isActive: true,
+  });
+
+  await SystemConfig.create({
+    _key: 'global',
+    attendanceRatioRequired: true,
+    activeMemberRequired: true,
+    graduationYearRequired: false,
+    portalActivityRequired: false,
+  });
+
+  club = await Club.create({
+    name: 'DBU Tech Club',
+    description: 'Technology and innovation club',
+    category: 'Technology',
+    founded: '2020',
+    status: 'active',
+    totalEventsHeld: 4,
+    minAttendanceForCertificate: 75,
+    certificateDownloadEnabled: true,
+    leadership: {
+      president: presidentUser._id,
+    },
+    members: [
+      {
+        user: studentUser._id,
+        studentId: studentUser.username,
+        fullName: studentUser.name,
+        department: studentUser.department,
+        year: studentUser.year,
+        role: 'member',
+        status: 'approved',
+        attendanceCount: 4, // 100% >= 75%
+      },
+      {
+        user: otherStudentUser._id,
+        studentId: otherStudentUser.username,
+        fullName: otherStudentUser.name,
+        department: otherStudentUser.department,
+        year: otherStudentUser.year,
+        role: 'member',
+        status: 'approved',
+        attendanceCount: 1, // 25% < 75%
+      },
+    ],
+  });
+
+  adminToken = signToken(adminUser);
+  presidentToken = signToken(presidentUser);
+  studentToken = signToken(studentUser);
+  otherStudentToken = signToken(otherStudentUser);
+});
+
+describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () => {
+  describe('SEC-01: Unauthenticated admin endpoints removed & admin workflows preserved', () => {
+    it('rejects all 7 removed unauthenticated admin/debug routes', async () => {
+      const removedCalls = [
+        request(app).post('/api/users/direct-fix-admins'),
+        request(app).post('/api/users/fix-admin').send({ username: studentUser.username }),
+        request(app).post('/api/users/nuclear-recreate-admins'),
+        request(app).post('/api/users/fix-all-admins'),
+        request(app).get('/api/users/debug/admins'),
+        request(app).get(`/api/users/check-user/${adminUser.username}`),
+        request(app).post('/api/users/reset-admin-password').send({ username: adminUser.username, newPassword: 'Hacked123!' }),
+      ];
+
+      const responses = await Promise.all(removedCalls);
+      for (const res of responses) {
+        expect(res.status).toBe(404);
+      }
+    });
+
+    it('preserves authenticated admin user inspection, unlock, and password reset while blocking students', async () => {
+      const studentRes = await request(app)
+        .get(`/api/users/${studentUser._id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(studentRes.status).toBe(403);
+
+      const adminGetRes = await request(app)
+        .get(`/api/users/${studentUser._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminGetRes.status).toBe(200);
+      expect(adminGetRes.body.user.username).toBe(studentUser.username);
+
+      const unlockRes = await request(app)
+        .post(`/api/users/${studentUser._id}/unlock`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(unlockRes.status).toBe(200);
+    });
+  });
+
+  describe('SEC-02: Unsigned mock-token JWT bypass removed', () => {
+    it('rejects unsigned mock admin_, student_, and google_ tokens on protect middleware', async () => {
+      for (const prefix of ['admin_1', 'student_1', 'google_1']) {
+        const forgedToken = makeUnsignedMockToken({
+          id: prefix,
+          role: 'system_admin',
+          isAdmin: true,
+          name: 'Forged Admin',
+        });
+
+        const res = await request(app)
+          .get('/api/auth/profile')
+          .set('Authorization', `Bearer ${forgedToken}`);
+        expect(res.status).toBe(401);
+
+        const adminRouteRes = await request(app)
+          .get('/api/users')
+          .set('Authorization', `Bearer ${forgedToken}`);
+        expect(adminRouteRes.status).toBe(401);
+      }
+    });
+
+    it('accepts valid signed JWTs for active DB users and preserves login workflow', async () => {
+      const profileRes = await request(app)
+        .get('/api/auth/profile')
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(profileRes.status).toBe(200);
+      expect(profileRes.body.user.username).toBe(studentUser.username);
+    });
+  });
+
+  describe('SEC-03: Password reset token never exposed over HTTP', () => {
+    it('does not expose resetUrl or resetToken in HTTP response when SMTP fails', async () => {
+      emailService.sendEmail.mockRejectedValueOnce(new Error('SMTP connection refused'));
+
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .set('Origin', 'https://attacker.example.com')
+        .send({ identifier: studentUser.username });
+
+      expect(res.status).toBe(503);
+      expect(res.body.resetUrl).toBeUndefined();
+      expect(JSON.stringify(res.body)).not.toContain('/reset-password/');
+
+      const updatedUser = await User.findById(studentUser._id);
+      expect(updatedUser.resetPasswordToken).toBeUndefined();
+    });
+
+    it('sends reset link strictly via emailService using configured CLIENT_URL and completes reset', async () => {
+      emailService.sendEmail.mockResolvedValueOnce({ messageId: 'test-msg-id' });
+
+      const forgotRes = await request(app)
+        .post('/api/auth/forgot-password')
+        .set('Origin', 'https://attacker.example.com')
+        .send({ identifier: studentUser.email });
+
+      expect(forgotRes.status).toBe(200);
+      expect(forgotRes.body.resetUrl).toBeUndefined();
+      expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+
+      const sentHtml = emailService.sendEmail.mock.calls[0][0].html;
+      expect(sentHtml).toContain('http://localhost:5173/reset-password/');
+      expect(sentHtml).not.toContain('attacker.example.com');
+
+      const match = sentHtml.match(/reset-password\/([a-f0-9]+)/);
+      expect(match).not.toBeNull();
+
+      const resetRes = await request(app)
+        .put(`/api/auth/reset-password/${match[1]}`)
+        .send({ password: 'NewValidPassword123!' });
+      expect(resetRes.status).toBe(200);
+      expect(resetRes.body.token).toBeDefined();
+    });
+  });
+
+  describe('SEC-04: Name-based privilege escalation removed across all middlewares & routes', () => {
+    it('denies admin and club leadership privileges when a student renames themselves to a former executive name', async () => {
+      const updateRes = await request(app)
+        .put('/api/auth/profile')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({ name: 'Kalkidan Giziew Sintayehu' });
+      expect(updateRes.status).toBe(200);
+
+      const adminUsersRes = await request(app)
+        .get('/api/users')
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(adminUsersRes.status).toBe(403);
+
+      const clubUpdateRes = await request(app)
+        .put(`/api/clubs/${club._id}`)
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({ description: 'Hijacked' });
+      expect(clubUpdateRes.status).toBe(403);
+
+      const projectCreateRes = await request(app)
+        .post(`/api/clubs/${club._id}/projects`)
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({ title: 'Unauthorized Project' });
+      expect(projectCreateRes.status).toBe(403);
+
+      const announcementCreateRes = await request(app)
+        .post(`/api/clubs/${club._id}/announcements`)
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({ title: 'Fake Notice', content: 'Test' });
+      expect(announcementCreateRes.status).toBe(403);
+    });
+
+    it('preserves access for database-verified admins and club presidents', async () => {
+      const adminRes = await request(app)
+        .get('/api/users')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminRes.status).toBe(200);
+
+      const presProjectRes = await request(app)
+        .post(`/api/clubs/${club._id}/projects`)
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({ title: 'Official Club Project', description: 'Valid leadership action' });
+      expect(presProjectRes.status).toBe(201);
+    });
+  });
+
+  describe('SEC-05: Unauthorized certificate issuance & demo bypasses blocked', () => {
+    it('blocks student from issuing a certificate for another student', async () => {
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${otherStudentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(res.status).toBe(403);
+    });
+
+    it('blocks club member with insufficient attendance (<75%) from self-issuing', async () => {
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${otherStudentToken}`)
+        .send({
+          studentId: otherStudentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(res.status).toBe(403);
+    });
+
+    it('blocks regular member from forging a Club Representative / President certificate', async () => {
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Club Representative',
+        });
+      expect(res.status).toBe(403);
+    });
+
+    it('allows an eligible approved member (>=75% attendance) to issue their own Active Member certificate', async () => {
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(res.status).toBe(201);
+      expect(res.body.certificate.studentName).toBe(studentUser.name);
+      expect(res.body.certificate.role).toBe('Active Member');
+    });
+
+    it('blocks demo username bypass (dbu10175692) and cross-user eligibility IDOR', async () => {
+      const hashedPassword = await bcrypt.hash('DemoPass123!', 10);
+      const demoUser = await User.create({
+        name: 'Former Demo User',
+        username: 'dbu10175692',
+        email: 'demo@dbu.edu.et',
+        password: hashedPassword,
+        role: 'student',
+        isAdmin: false,
+        department: 'IT',
+        year: '3rd Year',
+        isActive: true,
+      });
+      const demoToken = signToken(demoUser);
+
+      const toggleRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${demoToken}`);
+      expect(toggleRes.status).toBe(403);
+
+      const idorRes = await request(app)
+        .get(`/api/clubs/${club._id}/certificate/verify?userId=${studentUser._id}`)
+        .set('Authorization', `Bearer ${demoToken}`);
+      expect(idorRes.status).toBe(403);
+    });
+
+    it('allows Club A president (role=president, isAdmin=false) to issue for Club A but blocks issuing for Club B', async () => {
+      presidentUser.role = 'president';
+      presidentUser.isAdmin = false;
+      await presidentUser.save();
+
+      const otherClub = await Club.create({
+        name: 'Other DBU Club',
+        description: 'Another club',
+        category: 'Service',
+        founded: '2021',
+        status: 'active',
+        certificateDownloadEnabled: true,
+        members: [
+          {
+            user: studentUser._id,
+            studentId: studentUser.username,
+            fullName: studentUser.name,
+            department: studentUser.department,
+            year: studentUser.year,
+            role: 'member',
+            status: 'approved',
+            attendanceCount: 4,
+          },
+        ],
+      });
+
+      const ownClubRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(ownClubRes.status).toBe(201);
+
+      const otherClubRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: otherClub._id,
+          role: 'Active Member',
+        });
+      expect(otherClubRes.status).toBe(403);
+    });
+
+    it('preserves admin permissions to issue, list, and revoke certificates', async () => {
+      const issueRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          studentId: otherStudentUser._id,
+          clubId: club._id,
+          role: 'Club Representative',
+        });
+      expect(issueRes.status).toBe(201);
+      const certNumber = issueRes.body.certificate.certificateNumber;
+      expect(certNumber).toBeDefined();
+
+      const listRes = await request(app)
+        .get('/api/certificates')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.certificates.some((c) => c.certificateNumber === certNumber)).toBe(true);
+
+      const revokeRes = await request(app)
+        .post('/api/certificates/revoke')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          certificateNumber: certNumber,
+          reason: 'Administrative audit revocation test',
+        });
+      expect(revokeRes.status).toBe(200);
+      expect(revokeRes.body.certificate.status).toBe('REVOKED');
+    });
+
+    it('preserves council_secretary permissions to issue, list, and revoke certificates', async () => {
+      const hashedPassword = await bcrypt.hash('SecretaryPass123!', 10);
+      const secretaryUser = await User.create({
+        name: 'Union Council Secretary',
+        username: 'dbu20000099',
+        email: 'secretary@dbu.edu.et',
+        password: hashedPassword,
+        role: 'council_secretary',
+        isAdmin: false,
+        department: 'Law',
+        year: '4th Year',
+        isActive: true,
+      });
+      const secretaryToken = signToken(secretaryUser);
+
+      const issueRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${secretaryToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(issueRes.status).toBe(201);
+      const certNumber = issueRes.body.certificate.certificateNumber;
+      expect(certNumber).toBeDefined();
+
+      const listRes = await request(app)
+        .get('/api/certificates')
+        .set('Authorization', `Bearer ${secretaryToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.certificates.some((c) => c.certificateNumber === certNumber)).toBe(true);
+
+      const revokeRes = await request(app)
+        .post('/api/certificates/revoke')
+        .set('Authorization', `Bearer ${secretaryToken}`)
+        .send({
+          certificateNumber: certNumber,
+          reason: 'Council secretary verification revoke test',
+        });
+      expect(revokeRes.status).toBe(200);
+      expect(revokeRes.body.certificate.status).toBe('REVOKED');
+    });
+  });
+});

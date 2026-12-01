@@ -115,6 +115,12 @@ const clubSchema = new mongoose.Schema({
     required: [true, 'Please select a category'],
     enum: ['Academic', 'Sports', 'Cultural', 'Technology', 'Service', 'Arts', 'Religious', 'Professional', 'Social', 'Other']
   },
+  campus: {
+    type: String,
+    enum: ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'],
+    default: 'Main Campus',
+    trim: true
+  },
   founded: {
     type: String,
     required: true
@@ -172,7 +178,7 @@ const clubSchema = new mongoose.Schema({
     },
     status: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'restricted', 'Inactive_Ghost'],
+      enum: ['pending', 'approved', 'rejected', 'withdrawn', 'restricted', 'Inactive_Ghost'],
       default: 'pending'
     },
     attendanceCount: {
@@ -186,6 +192,19 @@ const clubSchema = new mongoose.Schema({
     joinedAt: {
       type: Date,
       default: Date.now
+    },
+    approvedAt: {
+      type: Date
+    },
+    rejectedAt: {
+      type: Date
+    },
+    withdrawnAt: {
+      type: Date
+    },
+    rejectionReason: {
+      type: String,
+      trim: true
     }
   }],
   leadership: {

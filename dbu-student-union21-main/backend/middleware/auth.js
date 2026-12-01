@@ -15,43 +15,7 @@ const protect = async (req, res, next) => {
 			// Get token from header
 			token = req.headers.authorization.split(" ")[1];
 
-			// Check if it's a mock token (for development)
-			if (token.startsWith("eyJ")) {
-				// JWT tokens start with eyJ
-				try {
-					// Try to parse as mock token first
-					const parts = token.split(".");
-					if (parts.length === 3) {
-						const payload = JSON.parse(atob(parts[1]));
-
-						// Check if it's a mock token
-						if (
-							payload.id &&
-							(payload.id.toString().includes("admin_") ||
-								payload.id.toString().includes("student_") ||
-								payload.id.toString().includes("google_"))
-						) {
-							// Handle mock token
-							const mockUser = {
-								_id: payload.id,
-								id: payload.id,
-								email: payload.email,
-								role: payload.role,
-								isAdmin: payload.isAdmin || false,
-								isActive: true,
-								name: payload.name || "Mock User",
-							};
-
-							req.user = mockUser;
-							return next();
-						}
-					}
-				} catch (mockError) {
-					// If mock token parsing fails, continue with real JWT verification
-				}
-			}
-
-			// Verify real JWT token
+			// Verify cryptographic JWT signature
 			const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
 			// Get user from token
@@ -101,6 +65,44 @@ const protect = async (req, res, next) => {
 	}
 };
 
+const ELEVATED_ADMIN_ROLES = [
+	"admin",
+	"council_president",
+	"council_secretary",
+	"clubs_coordinator",
+	"academic_affairs",
+	"system_admin",
+];
+
+const ELEVATED_CLUB_OVERSIGHT_ROLES = [
+	"admin",
+	"council_president",
+	"system_admin",
+	"clubs_coordinator",
+];
+
+const isElevatedAdmin = (user) =>
+	Boolean(user && (user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role)));
+
+const checkIsClubAuthorized = (club, user) => {
+	if (!user || !club) return false;
+	const userIdStr = String(user._id || user.id || "");
+	const getLeaderId = (leader) => (leader ? String(leader._id || leader) : "");
+
+	const isLeader =
+		getLeaderId(club.leadership?.president) === userIdStr ||
+		getLeaderId(club.leadership?.vicePresident) === userIdStr ||
+		getLeaderId(club.leadership?.secretary) === userIdStr ||
+		getLeaderId(club.leadership?.treasurer) === userIdStr;
+
+	// Ordinary club presidents (role === 'president' with isAdmin !== true) are scoped to their own club only.
+	const isElevated =
+		user.isAdmin === true ||
+		ELEVATED_CLUB_OVERSIGHT_ROLES.includes(user.role);
+
+	return Boolean(isLeader || isElevated);
+};
+
 const adminOnly = (req, res, next) => {
 	if (!req.user) {
 		return res.status(401).json({
@@ -109,11 +111,7 @@ const adminOnly = (req, res, next) => {
 		});
 	}
 
-	const privilegedRoles = ["admin", "president", "council_president", "council_secretary", "clubs_coordinator", "academic_affairs", "system_admin"];
-	const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-	const isExecutive = req.user.name && executiveNames.some(name => req.user.name.includes(name));
-
-	if (req.user.isAdmin || privilegedRoles.includes(req.user.role) || isExecutive) {
+	if (isElevatedAdmin(req.user)) {
 		return next();
 	}
 
@@ -161,8 +159,8 @@ const authorize = (...roles) => {
 			});
 		}
 
-		const isPrivileged = req.user.isAdmin ||
-			['admin', 'president', 'council_president', 'system_admin'].includes(req.user.role);
+		const isPrivileged = req.user.isAdmin === true ||
+			['admin', 'council_president', 'system_admin'].includes(req.user.role);
 
 		if (!roles.includes(req.user.role) && !isPrivileged) {
 			return res.status(403).json({
@@ -186,40 +184,11 @@ const optionalAuth = async (req, res, next) => {
 		try {
 			token = req.headers.authorization.split(" ")[1];
 
-			// Handle mock tokens
-			if (token.startsWith("eyJ")) {
-				try {
-					const parts = token.split(".");
-					if (parts.length === 3) {
-						const payload = JSON.parse(atob(parts[1]));
-
-						if (
-							payload.id &&
-							(payload.id.toString().includes("admin_") ||
-								payload.id.toString().includes("student_") ||
-								payload.id.toString().includes("google_"))
-						) {
-							const mockUser = {
-								_id: payload.id,
-								id: payload.id,
-								email: payload.email,
-								role: payload.role,
-								isAdmin: payload.isAdmin || false,
-								isActive: true,
-								name: payload.name || "Mock User",
-							};
-
-							req.user = mockUser;
-							return next();
-						}
-					}
-				} catch (mockError) {
-					// Continue with real JWT verification
-				}
-			}
-
 			const decoded = jwt.verify(token, process.env.JWT_SECRET);
 			req.user = await User.findById(decoded.id).select("-password");
+			if (req.user && (!req.user.isActive || req.user.isRestricted)) {
+				req.user = null;
+			}
 		} catch (error) {
 			// Token is invalid, continue without user for optional auth
 			console.log('Optional auth token verification failed:', error.message);
@@ -240,17 +209,9 @@ const clubLeader = async (req, res, next) => {
 			});
 		}
 
-		// Admins, Presidents, System Admins, and Clubs Coordinator always have access
-		const privilegedRoles = ['admin', 'president', 'council_president', 'system_admin', 'clubs_coordinator'];
-		const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-		const isExecutive = req.user.name && executiveNames.some(name => req.user.name.includes(name));
-
 		if (
-			req.user.isAdmin ||
-			privilegedRoles.includes(req.user.role) ||
-			req.user.role === 'admin' ||
-			req.user.username === 'dbu10101030' ||
-			isExecutive
+			req.user.isAdmin === true ||
+			ELEVATED_CLUB_OVERSIGHT_ROLES.includes(req.user.role)
 		) {
 			return next();
 		}
@@ -312,12 +273,14 @@ const isPresidentOrElectoralAdmin = async (req, res, next) => {
 	// Dedicated credentials check
 	const isDedicatedOfficial = allowedUsernames.includes(userIdentifier);
 	const isElectoralCommittee = req.user.role === 'electoral_admin' || req.user.role === 'asmerach_committee';
-	const isUnionPresident = (req.user.role === 'president' || req.user.role === 'council_president') && userIdentifier === 'dbu10101020';
-	const isSystemAdmin = req.user.role === 'system_admin' && userIdentifier === 'dbu10101030';
+	const isUnionPresident =
+		userIdentifier === 'dbu10101020' ||
+		req.user.role === 'council_president' ||
+		(req.user.role === 'president' && req.user.isAdmin === true);
+	const isSystemAdmin = req.user.role === 'system_admin' || (req.user.isAdmin === true && userIdentifier === 'dbu10101030');
 
-	// Explicitly check for club coordinators, club admins, or club presidents
-	// (Note: all 17 student club coordinators/representatives hold the generic role 'president' in DB, but are NOT the Union President!)
-	const isGenericClubPresident = (req.user.role === 'president' || req.user.role === 'council_president') && userIdentifier !== 'dbu10101020';
+	// Non-admin users holding generic 'president' (historical club rep role) or club roles are excluded from Union President / Electoral routes
+	const isGenericClubPresident = req.user.role === 'president' && req.user.isAdmin !== true && userIdentifier !== 'dbu10101020';
 	const isClubUser =
 		!isDedicatedOfficial && (
 			isGenericClubPresident ||
@@ -331,9 +294,7 @@ const isPresidentOrElectoralAdmin = async (req, res, next) => {
 			req.user.role === 'club_rep' ||
 			Boolean(req.user.clubId) ||
 			Boolean(req.user.club) ||
-			req.user.username === 'dbu10101040' ||
-			Boolean(req.user.name && req.user.name.toLowerCase().includes('yirga')) ||
-			Boolean(req.user.username && req.user.username.toLowerCase().includes('yirga'))
+			userIdentifier === 'dbu10101040'
 		);
 
 	if (isClubUser || (!isDedicatedOfficial && !isUnionPresident && !isSystemAdmin && !isElectoralCommittee)) {
@@ -383,5 +344,9 @@ module.exports = {
 	superAdminOnly,
 	authorize,
 	optionalAuth,
-	clubLeader
+	clubLeader,
+	isElevatedAdmin,
+	checkIsClubAuthorized,
+	ELEVATED_ADMIN_ROLES,
+	ELEVATED_CLUB_OVERSIGHT_ROLES
 };

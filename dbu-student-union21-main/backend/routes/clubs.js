@@ -20,40 +20,11 @@ const Certificate = require('../models/Certificate');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { sendRepresentativeAppointmentEmail, sendMemberApprovalEmail, sendRestrictionEmail, sendUnrestrictionEmail } = require('../utils/emailService');
-const { protect, adminOnly, optionalAuth, clubLeader } = require('../middleware/auth');
+const { protect, adminOnly, optionalAuth, clubLeader, checkIsClubAuthorized } = require('../middleware/auth');
 const { validateClub } = require('../middleware/validation');
 const clubService = require('../services/clubService');
 
 const router = express.Router();
-
-// Helper to determine if the requesting user has leadership or admin privileges for a club
-const checkIsClubAuthorized = (club, user) => {
-  if (!user || !club) return false;
-  const userIdStr = (user._id || user.id || '').toString();
-  const getLeaderId = (leader) => {
-    if (!leader) return '';
-    return (leader._id || leader).toString();
-  };
-
-  const isLeader =
-    getLeaderId(club.leadership?.president) === userIdStr ||
-    getLeaderId(club.leadership?.vicePresident) === userIdStr ||
-    getLeaderId(club.leadership?.secretary) === userIdStr ||
-    getLeaderId(club.leadership?.treasurer) === userIdStr;
-
-  const privilegedRoles = ['admin', 'president', 'council_president', 'system_admin', 'clubs_coordinator'];
-  const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-  const isExecutive = user.name && executiveNames.some(name => user.name.includes(name));
-
-  const isElevated =
-    user.isAdmin === true ||
-    privilegedRoles.includes(user.role) ||
-    user.role === 'admin' ||
-    user.username === 'dbu10101030' ||
-    isExecutive;
-
-  return Boolean(isLeader || isElevated);
-};
 
 // @desc    Get all clubs
 // @route   GET /api/clubs
@@ -64,7 +35,7 @@ router.get('/', optionalAuth, async (req, res) => {
     const limit = parseInt(req.query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    const { category, status, search } = req.query;
+    const { category, campus, status, search } = req.query;
 
     // Build query
     let query = {};
@@ -77,6 +48,16 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     if (category) query.category = category;
+    if (campus && campus !== 'All' && campus !== 'All Campuses') {
+      if (campus === 'Main Campus') {
+        query.$and = query.$and || [];
+        query.$and.push({
+          $or: [{ campus: 'Main Campus' }, { campus: { $exists: false } }, { campus: null }, { campus: '' }]
+        });
+      } else {
+        query.campus = campus;
+      }
+    }
 
     if (search) {
       query.$or = [
@@ -122,12 +103,16 @@ router.get('/', optionalAuth, async (req, res) => {
         name: club.name,
         description: club.description,
         category: club.category,
+        campus: club.campus || 'Main Campus',
         founded: club.founded,
         image: club.image,
         // Only count approved members in the public count
         members: club.members ? club.members.filter(m => m.status === 'approved').length : 0,
         events: club.events ? club.events.length : 0,
         status: club.status,
+        requireApproval: club.requireApproval !== false,
+        officeLocation: club.officeLocation || '',
+        requirements: club.requirements || '',
         contactEmail: club.contactEmail,
         meetingSchedule: club.meetingSchedule,
         leadership: club.leadership,
@@ -176,6 +161,170 @@ router.get('/public-stats', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error fetching club statistics'
+    });
+  }
+});
+
+// @desc    Get current user's club memberships and applications
+// @route   GET /api/clubs/my-memberships
+// @access  Private
+router.get('/my-memberships', protect, async (req, res) => {
+  try {
+    const userIdStr = req.user._id.toString();
+    const clubs = await Club.find({ 'members.user': req.user._id })
+      .select('name category campus status description image requireApproval meetingSchedule leadership members events updatedAt')
+      .lean();
+
+    const statusPriority = {
+      approved: 5,
+      pending: 4,
+      rejected: 3,
+      withdrawn: 2,
+      restricted: 1,
+      Inactive_Ghost: 0
+    };
+
+    const userClubsData = [];
+    const approvedClubIds = [];
+
+    for (const club of clubs) {
+      const matchingEntries = (club.members || []).filter(
+        (m) => m.user && m.user.toString() === userIdStr
+      );
+      if (matchingEntries.length === 0) continue;
+
+      matchingEntries.sort((a, b) => {
+        const pa = statusPriority[a.status] ?? -1;
+        const pb = statusPriority[b.status] ?? -1;
+        if (pb !== pa) return pb - pa;
+        return new Date(b.joinedAt || 0) - new Date(a.joinedAt || 0);
+      });
+
+      const myEntry = matchingEntries[0];
+      if (myEntry.status === 'approved') {
+        approvedClubIds.push(club._id);
+      }
+
+      const memberCount = (club.members || []).filter((m) => m.status === 'approved').length;
+      const leadership = club.leadership || {};
+      const isOfficer = [
+        leadership.president,
+        leadership.vicePresident,
+        leadership.secretary,
+        leadership.treasurer
+      ].some((holderId) => holderId && holderId.toString() === userIdStr);
+
+      userClubsData.push({
+        club,
+        myEntry,
+        memberCount,
+        isOfficer
+      });
+    }
+
+    const announcementsByClub = {};
+    if (approvedClubIds.length > 0) {
+      const announcements = await ClubAnnouncement.find({
+        clubId: { $in: approvedClubIds },
+        audienceType: 'ALL_MEMBERS'
+      })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .select('clubId title content type createdAt')
+        .lean();
+
+      for (const ann of announcements) {
+        const key = ann.clubId.toString();
+        if (!announcementsByClub[key]) announcementsByClub[key] = [];
+        if (announcementsByClub[key].length < 3) {
+          announcementsByClub[key].push(ann);
+        }
+      }
+    }
+
+    const todayThreshold = getUpcomingDateThreshold();
+    const summary = {
+      total: userClubsData.length,
+      approved: 0,
+      pending: 0,
+      rejected: 0,
+      withdrawn: 0
+    };
+
+    const memberships = userClubsData.map(({ club, myEntry, memberCount, isOfficer }) => {
+      if (myEntry.status === 'approved') summary.approved += 1;
+      else if (myEntry.status === 'pending') summary.pending += 1;
+      else if (myEntry.status === 'rejected') summary.rejected += 1;
+      else if (myEntry.status === 'withdrawn') summary.withdrawn += 1;
+
+      const clubKey = club._id.toString();
+      const recentAnnouncements =
+        myEntry.status === 'approved' ? announcementsByClub[clubKey] || [] : [];
+
+      const upcomingEvents =
+        myEntry.status === 'approved'
+          ? (club.events || [])
+              .filter(
+                (ev) =>
+                  ev &&
+                  ev.date &&
+                  new Date(ev.date) >= todayThreshold &&
+                  ev.status !== 'Cancelled'
+              )
+              .sort((a, b) => new Date(a.date) - new Date(b.date))
+              .slice(0, 4)
+              .map((ev) => ({
+                _id: ev._id,
+                title: ev.title,
+                description: ev.description,
+                date: ev.date,
+                location: ev.location,
+                status: ev.status
+              }))
+          : [];
+
+      return {
+        club: {
+          _id: club._id,
+          id: club._id,
+          name: club.name,
+          category: club.category,
+          campus: club.campus || 'Main Campus',
+          status: club.status,
+          description: club.description,
+          image: club.image,
+          requireApproval: club.requireApproval !== false,
+          meetingSchedule: club.meetingSchedule || '',
+          memberCount,
+          recentAnnouncements,
+          upcomingEvents
+        },
+        membership: {
+          _id: myEntry._id,
+          status: myEntry.status,
+          role: myEntry.role || 'member',
+          joinedAt: myEntry.joinedAt || null,
+          approvedAt: myEntry.approvedAt || null,
+          rejectedAt: myEntry.rejectedAt || null,
+          withdrawnAt: myEntry.withdrawnAt || null,
+          rejectionReason: myEntry.rejectionReason || ''
+        },
+        isOfficer,
+        canManage: checkIsClubAuthorized(club, req.user)
+      };
+    });
+
+    res.json({
+      success: true,
+      count: memberships.length,
+      summary,
+      memberships
+    });
+  } catch (error) {
+    console.error('Get my memberships error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error fetching club memberships'
     });
   }
 });
@@ -559,6 +708,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     let userMembershipStatus = null;
+    let userMembership = null;
     if (req.user && club.members) {
       const userMember = club.members.find(m => 
         (m.user && (m.user._id || m.user).toString() === req.user._id.toString()) ||
@@ -567,11 +717,54 @@ router.get('/:id', optionalAuth, async (req, res) => {
       );
       if (userMember) {
         userMembershipStatus = userMember.status;
+        userMembership = {
+          _id: userMember._id,
+          status: userMember.status,
+          role: userMember.role,
+          joinedAt: userMember.joinedAt,
+        };
       }
     }
 
     const clubObj = club.toObject ? club.toObject() : { ...club };
+    clubObj.campus = clubObj.campus || 'Main Campus';
+    clubObj.memberCount = Array.isArray(club.members)
+      ? club.members.filter(m => m.status === 'approved').length
+      : 0;
     clubObj.userMembershipStatus = userMembershipStatus;
+    clubObj.userMembership = userMembership;
+
+    const canViewPrivateClubRoster = Boolean(req.user?.isAdmin || isLeader);
+    if (!canViewPrivateClubRoster) {
+      // Do not expose private member lists, emails, phone numbers, or draft events to public/ordinary students
+      clubObj.members = [];
+      if (Array.isArray(clubObj.events)) {
+        clubObj.events = clubObj.events
+          .filter(ev => ['approved', 'planned', 'ongoing', 'completed'].includes(ev.status))
+          .map(ev => ({
+            _id: ev._id,
+            title: ev.title,
+            description: ev.description,
+            date: ev.date,
+            location: ev.location,
+            startTime: ev.startTime,
+            endTime: ev.endTime,
+            status: ev.status,
+            activeCheckIn: Boolean(ev.activeCheckIn),
+            attendanceCount: Array.isArray(ev.attendees) ? ev.attendees.length : 0,
+          }));
+      }
+      if (clubObj.leadership) {
+        const sanitizeLeader = (l) => (l && typeof l === 'object' ? { _id: l._id, name: l.name, profileImage: l.profileImage } : l);
+        clubObj.leadership = {
+          president: sanitizeLeader(clubObj.leadership.president),
+          vicePresident: sanitizeLeader(clubObj.leadership.vicePresident),
+          secretary: sanitizeLeader(clubObj.leadership.secretary),
+          treasurer: sanitizeLeader(clubObj.leadership.treasurer),
+        };
+      }
+    }
+
     const isRotaract = Boolean(
       (club.name && /rotaract/i.test(club.name)) ||
       (club.description && /rotaract/i.test(club.description))
@@ -601,7 +794,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 // @access  Private/Admin
 router.post('/', protect, adminOnly, validateClub, async (req, res) => {
   try {
-    const { name, description, category, founded, image, contactEmail, meetingSchedule, requirements } = req.body;
+    const { name, description, category, campus, founded, image, contactEmail, meetingSchedule, requirements } = req.body;
 
     console.log('Received club data:', req.body);
     console.log('User creating club:', req.user);
@@ -616,10 +809,12 @@ router.post('/', protect, adminOnly, validateClub, async (req, res) => {
       });
     }
 
+    const validCampuses = ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'];
     const clubData = {
       name,
       description,
       category,
+      campus: validCampuses.includes(campus) ? campus : 'Main Campus',
       founded: founded || new Date().getFullYear().toString(),
       image: image || 'https://images.pexels.com/photos/3184291/pexels-photo-3184291.jpeg?auto=compress&cs=tinysrgb&w=400',
       contactEmail,
@@ -654,13 +849,20 @@ router.post('/', protect, adminOnly, validateClub, async (req, res) => {
 // @access  Private/Club Leader
 router.put('/:id', protect, clubLeader, async (req, res) => {
   try {
-    const { name, description, category, image, contactEmail, meetingSchedule, requirements, status } = req.body;
+    const { name, description, category, campus, image, contactEmail, meetingSchedule, requirements, status } = req.body;
 
     const club = await Club.findById(req.params.id);
     if (!club) {
       return res.status(404).json({
         success: false,
         message: 'Club not found'
+      });
+    }
+
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access Denied: You are not authorized to update settings for this club.'
       });
     }
 
@@ -679,14 +881,17 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
     }
 
     // Update fields
-    if (name) club.name = name;
-    if (description) club.description = description;
-    if (category) club.category = category;
-    if (image) club.image = image;
-    if (contactEmail) club.contactEmail = contactEmail;
-    if (meetingSchedule) club.meetingSchedule = meetingSchedule;
-    if (requirements) club.requirements = requirements;
-    if (status) club.status = status;
+    if (name !== undefined && String(name).trim()) club.name = String(name).trim();
+    if (description !== undefined) club.description = description;
+    if (category !== undefined && String(category).trim()) club.category = category;
+    if (campus && ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'].includes(campus)) {
+      club.campus = campus;
+    }
+    if (image !== undefined) club.image = image;
+    if (contactEmail !== undefined) club.contactEmail = contactEmail;
+    if (meetingSchedule !== undefined) club.meetingSchedule = meetingSchedule;
+    if (requirements !== undefined) club.requirements = requirements;
+    if (status !== undefined) club.status = status;
     if (req.body.requireApproval !== undefined) {
       club.requireApproval = Boolean(req.body.requireApproval);
     }
@@ -1003,6 +1208,10 @@ router.patch('/:id/members/:memberId/reject', protect, clubLeader, async (req, r
     }
 
     member.status = 'rejected';
+    member.rejectedAt = new Date();
+    if (req.body && typeof req.body.reason === 'string' && req.body.reason.trim()) {
+      member.rejectionReason = req.body.reason.trim();
+    }
     await club.save();
 
     res.json({
@@ -1179,7 +1388,7 @@ router.patch('/:id/members/:memberId/restrict', protect, clubLeader, async (req,
   }
 });
 
-// @desc    Permanently delete club member (User Account)
+// @desc    Remove member from this club (preserves user portal account & other club memberships)
 // @route   DELETE /api/clubs/:id/members/:memberId
 // @access  Private/Admin
 // @access  Private/Club Leader
@@ -1202,35 +1411,35 @@ router.delete('/:id/members/:memberId', protect, clubLeader, async (req, res) =>
     }
 
     const userId = member.user;
-    const targetUser = await User.findById(userId);
+    const targetUser = userId ? await User.findById(userId) : null;
     if (!targetUser) {
-       // If user is already gone but member exists, still try to cleanup
+       // Remove orphaned or unlinked member entry cleanly without deleting any account
        club.members.pull({ _id: req.params.memberId });
        await club.save();
-       return res.json({ success: true, message: 'Cleaned up orphaned member entry' });
+       return res.json({ success: true, message: 'Member removed from club' });
     }
 
     // 1. POWER HIERARCHY SECURITY
     const isCoordinator = req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
     const isTargetCoordinator = targetUser.role === 'clubs_coordinator' || targetUser.username === 'dbu10101040';
-    const isTargetRep = targetUser.role === 'president';
+    const isTargetRep = targetUser.role === 'president' || targetUser.role === 'club_leader';
 
     if (!isCoordinator) {
       if (isTargetCoordinator) {
         return res.status(403).json({
           success: false,
-          message: 'Access Denied: Club Representatives cannot delete the Coordinator.'
+          message: 'Access Denied: Club Representatives cannot remove the Coordinator.'
         });
       }
       if (isTargetRep) {
         return res.status(403).json({
           success: false,
-          message: 'Access Denied: Club Representatives cannot delete other Representatives or themselves.'
+          message: 'Access Denied: Club Representatives cannot remove other Representatives or themselves.'
         });
       }
     }
 
-    // 2. If the user was the Representative, nullify leadership in this club
+    // 2. If the user held a leadership slot on THIS club, clear it on THIS club only
     if (club.leadership.president && club.leadership.president.toString() === userId.toString()) {
       club.leadership.president = null;
     }
@@ -1244,22 +1453,20 @@ router.delete('/:id/members/:memberId', protect, clubLeader, async (req, res) =>
       club.leadership.treasurer = null;
     }
 
-    // 3. Remove from THIS club's members array
+    // 3. Remove from THIS club's members array only
     club.members.pull({ _id: req.params.memberId });
     await club.save();
 
-    // 4. Remove from ALL OTHER clubs' members arrays
-    await Club.updateMany(
-      { 'members.user': userId },
-      { $pull: { members: { user: userId } } }
-    );
-
-    // 5. Finally, delete the user account from the User collection
-    await User.findByIdAndDelete(userId);
+    // 4. Remove ONLY this club from user's joinedClubs (preserve account & other clubs)
+    const userUpdate = { $pull: { joinedClubs: club._id } };
+    if (targetUser.clubId && targetUser.clubId.toString() === club._id.toString()) {
+      userUpdate.$unset = { clubId: 1 };
+    }
+    await User.findByIdAndUpdate(userId, userUpdate);
 
     res.json({
       success: true,
-      message: 'User account and all club associations permanently deleted'
+      message: 'Member removed from club successfully (user account preserved)'
     });
   } catch (error) {
     console.error('Delete member account error:', error);
@@ -1324,7 +1531,8 @@ router.post('/:id/leave', protect, async (req, res) => {
 
     // Check if user is a member
     const memberIndex = club.members.findIndex(member =>
-      member.user.toString() === req.user._id.toString()
+      (member.user && member.user.toString() === req.user._id.toString()) ||
+      (!member.user && req.user.username && member.studentId && member.studentId.trim().toUpperCase() === req.user.username.trim().toUpperCase())
     );
 
     if (memberIndex === -1) {
@@ -1352,6 +1560,59 @@ router.post('/:id/leave', protect, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error leaving club'
+    });
+  }
+});
+
+// @desc    Withdraw pending club application
+// @route   POST /api/clubs/:id/withdraw
+// @access  Private
+router.post('/:id/withdraw', protect, async (req, res) => {
+  try {
+    const club = await Club.findById(req.params.id);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    const member = club.members.find((m) =>
+      (m.user && m.user.toString() === req.user._id.toString()) ||
+      (!m.user && req.user.username && m.studentId && m.studentId.trim().toUpperCase() === req.user.username.trim().toUpperCase())
+    );
+
+    if (!member) {
+      return res.status(404).json({
+        success: false,
+        message: 'No membership application found for this club'
+      });
+    }
+
+    if (member.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: member.status === 'approved'
+          ? 'Approved memberships cannot be withdrawn. Use leave club instead.'
+          : `Application is already ${member.status}.`
+      });
+    }
+
+    member.status = 'withdrawn';
+    member.withdrawnAt = new Date();
+    await club.save();
+
+    res.json({
+      success: true,
+      message: 'Application withdrawn successfully',
+      memberId: member._id,
+      status: member.status
+    });
+  } catch (error) {
+    console.error('Withdraw application error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error withdrawing application'
     });
   }
 });
@@ -1391,10 +1652,24 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       });
     }
 
-    // Demote old president if exists
+    // Demote old president safely if not privileged and not leading another club
     if (club.leadership.president && club.leadership.president.toString() !== userId.toString()) {
       try {
-        await User.findByIdAndUpdate(club.leadership.president, { role: 'student' });
+        const oldPresidentUser = await User.findById(club.leadership.president);
+        if (
+          oldPresidentUser &&
+          !oldPresidentUser.isAdmin &&
+          ['club_leader', 'president'].includes(oldPresidentUser.role)
+        ) {
+          const leadsAnotherClub = await Club.exists({
+            _id: { $ne: club._id },
+            'leadership.president': oldPresidentUser._id,
+          });
+          if (!leadsAnotherClub) {
+            oldPresidentUser.role = 'student';
+            await oldPresidentUser.save();
+          }
+        }
         // Also update in members array
         const oldMember = club.members.find(m => m.user.toString() === club.leadership.president.toString());
         if (oldMember) oldMember.role = 'member';
@@ -1403,8 +1678,10 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       }
     }
 
-    // Elevate new user role and set club mapping
-    user.role = 'president';
+    // Only promote plain student accounts to club_leader (never pollute global 'president' role or overwrite admin roles)
+    if (user.role === 'student') {
+      user.role = 'club_leader';
+    }
     user.clubId = club._id;
     await user.save();
 
@@ -1451,6 +1728,123 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error assigning representative'
+    });
+  }
+});
+
+// @desc    Assign or clear secondary club officer role (Vice President, Secretary/Tsehafi, Treasurer)
+// @route   PATCH /api/clubs/:id/leadership-roles
+// @access  Private (Authorized Club Leader or Coordinator/Admin)
+router.patch('/:id/leadership-roles', protect, async (req, res) => {
+  try {
+    const { roleKey, userId } = req.body;
+    const roleMap = {
+      vicePresident: 'vice_president',
+      secretary: 'secretary',
+      treasurer: 'treasurer'
+    };
+
+    if (!roleKey || !roleMap[roleKey]) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid roleKey. Allowed values: vicePresident, secretary, treasurer'
+      });
+    }
+
+    const club = await Club.findById(req.params.id);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access Denied: Only authorized club leaders or coordinators can update club executive roles.'
+      });
+    }
+
+    if (!club.leadership) {
+      club.leadership = {};
+    }
+
+    const previousUserId = club.leadership[roleKey] ? club.leadership[roleKey].toString() : null;
+
+    if (!userId) {
+      club.leadership[roleKey] = null;
+      if (previousUserId) {
+        const prevMember = club.members.find(
+          (m) => m.user && m.user.toString() === previousUserId
+        );
+        if (prevMember && prevMember.role === roleMap[roleKey]) {
+          prevMember.role = 'member';
+        }
+      }
+      await club.save();
+    } else {
+      const targetUser = await User.findById(userId).select('name username department year email');
+      if (!targetUser) {
+        return res.status(404).json({
+          success: false,
+          message: 'Student account not found'
+        });
+      }
+
+      if (previousUserId && previousUserId !== targetUser._id.toString()) {
+        const prevMember = club.members.find(
+          (m) => m.user && m.user.toString() === previousUserId
+        );
+        if (prevMember && prevMember.role === roleMap[roleKey]) {
+          prevMember.role = 'member';
+        }
+      }
+
+      club.leadership[roleKey] = targetUser._id;
+
+      const existingMember = club.members.find(
+        (m) => m.user && m.user.toString() === targetUser._id.toString()
+      );
+      if (existingMember) {
+        existingMember.status = 'approved';
+        if (!existingMember.approvedAt) existingMember.approvedAt = new Date();
+        existingMember.role = roleMap[roleKey];
+      } else {
+        club.members.push({
+          user: targetUser._id,
+          studentId: targetUser.username || '',
+          fullName: targetUser.name || 'Club Officer',
+          department: targetUser.department || 'N/A',
+          year: targetUser.year || 'N/A',
+          email: targetUser.email || '',
+          role: roleMap[roleKey],
+          status: 'approved',
+          approvedAt: new Date()
+        });
+      }
+
+      await club.save();
+    }
+
+    await club.populate('leadership.president', 'name email studentId profileImage');
+    await club.populate('leadership.vicePresident', 'name email studentId profileImage');
+    await club.populate('leadership.secretary', 'name email studentId profileImage');
+    await club.populate('leadership.treasurer', 'name email studentId profileImage');
+
+    res.json({
+      success: true,
+      message: userId
+        ? `Updated ${roleKey} assignment for ${club.name}`
+        : `Cleared ${roleKey} assignment for ${club.name}`,
+      leadership: club.leadership,
+      club
+    });
+  } catch (error) {
+    console.error('Update leadership role error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error updating club leadership role'
     });
   }
 });
@@ -1585,6 +1979,9 @@ router.post('/:id/events', protect, clubLeader, async (req, res) => {
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to create events for this club.' });
+    }
 
     const newEvent = {
       title,
@@ -1646,6 +2043,9 @@ router.patch('/:id/events/:eventId', protect, clubLeader, async (req, res) => {
     } = req.body;
     const club = await Club.findById(req.params.id);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to edit events for this club.' });
+    }
 
     const event = club.events.id(req.params.eventId);
     if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -1709,6 +2109,9 @@ router.patch('/:id/events/:eventId/submit', protect, clubLeader, async (req, res
   try {
     const club = await Club.findById(req.params.id);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to edit events for this club.' });
+    }
 
     const event = club.events.id(req.params.eventId);
     if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -1829,6 +2232,9 @@ router.patch('/:id/events/:eventId/review', protect, async (req, res) => {
 
     const club = await Club.findById(req.params.id);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to edit events for this club.' });
+    }
 
     const event = club.events.id(req.params.eventId);
     if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -1889,6 +2295,9 @@ router.post('/:id/events/:eventId/checkin/start', protect, clubLeader, async (re
     const club = await Club.findById(req.params.id);
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
+    }
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to manage check-in for this club.' });
     }
 
     const event = club.events.id(req.params.eventId);
@@ -1959,6 +2368,9 @@ router.post('/:id/events/:eventId/checkin/end', protect, clubLeader, async (req,
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to manage check-in for this club.' });
+    }
 
     const event = club.events.id(req.params.eventId);
     if (!event) {
@@ -2027,6 +2439,9 @@ router.get('/:id/events/:eventId/transactions', protect, clubLeader, async (req,
   try {
     const club = await Club.findById(req.params.id);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Not authorized to edit events for this club.' });
+    }
 
     const event = club.events.id(req.params.eventId);
     if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -2050,11 +2465,17 @@ router.get('/:id/events/:eventId/transactions', protect, clubLeader, async (req,
 // @access  Private
 router.get('/:clubId/certificate/verify', protect, async (req, res) => {
   try {
-    const userId = req.query.userId || req.user._id;
     const club = await Club.findById(req.params.clubId);
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
+
+    const requesterId = String(req.user._id || req.user.id);
+    const requestedUserId = req.query.userId ? String(req.query.userId) : requesterId;
+    if (requestedUserId !== requesterId && !checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied. Not authorized to inspect another student certificate eligibility.' });
+    }
+    const userId = requestedUserId;
 
     // ── Fetch cert gate rules from SystemConfig ───────────────────────────────
     const SystemConfig = require('../models/SystemConfig');
@@ -2074,55 +2495,27 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       }
     } catch (_) { /* safe fallback to all-required */ }
 
-    // ── DEMO BYPASS: Club Admin and coordinator get automatic full eligibility ─
-    const isDemoPrivileged =
-      req.user.username === 'dbu10175692' ||
-      req.user.role === 'admin' ||
-      req.user.role === 'clubs_coordinator' ||
-      req.user.role === 'clubAdmin' ||
-      req.user.role === 'club_admin';
-
-    if (isDemoPrivileged) {
-      let studentName = '';
-      try {
-        const presUser = await User.findById(club.leadership && club.leadership.president);
-        if (presUser) studentName = presUser.name;
-      } catch (_) {}
-      if (!studentName) studentName = req.user.name || 'Representative';
-      // Grab join date for this privileged user from the member record
-      let joinedAt = null;
-      try {
-        const privMember = club.members.find(m => m.user.toString() === String(req.user._id));
-        joinedAt = privMember?.joinedAt || privMember?.createdAt || club.createdAt || null;
-      } catch (_) {}
-      return res.json({
-        success: true,
-        eligible: true,
-        percentage: 100,
-        required: club.minAttendanceForCertificate || 75,
-        attended: club.totalEventsHeld || 0,
-        totalEvents: club.totalEventsHeld || 0,
-        studentName,
-        clubName: club.name,
-        isRepresentative: true,
-        certificateDownloadEnabled: true,
-        joinedAt,          // ← start date: when they joined the club
-        printDate: new Date().toISOString(), // ← end date: today (issue date)
-        ruleFlags,
-        gates: {
-          graduationYear: { label: 'Graduation Year Verification', status: 'Passed', bypassed: false },
-          activeMember:   { label: 'Club Membership Verification', status: 'Passed', bypassed: false },
-          attendance:     { label: '75% Attendance Ratio Rule',    status: 'Passed', bypassed: false },
-          portalActivity: { label: 'Portal Active Usage Monitor',  status: 'Passed', bypassed: false }
-        }
-      });
-    }
-
     const isPresident = club.leadership && club.leadership.president && String(club.leadership.president) === String(userId);
-    const member = club.members.find(m => m.user.toString() === userId.toString());
+    const member = club.members.find(m => m.user && m.user.toString() === userId.toString() && m.status === 'approved');
 
     if (!member && !isPresident) {
-      return res.status(404).json({ success: false, message: 'Student is not a member of this club' });
+      // Allow coordinator/admin to inspect global ruleFlags without claiming fake 100% eligibility
+      if (!req.query.userId && checkIsClubAuthorized(club, req.user)) {
+        return res.json({
+          success: true,
+          eligible: false,
+          percentage: 0,
+          required: club.minAttendanceForCertificate || 75,
+          attended: 0,
+          totalEvents: club.totalEventsHeld || 0,
+          studentName: req.user.name,
+          clubName: club.name,
+          isRepresentative: false,
+          certificateDownloadEnabled: club.certificateDownloadEnabled !== false,
+          ruleFlags,
+        });
+      }
+      return res.status(404).json({ success: false, message: 'Student is not an approved member of this club' });
     }
 
     const totalHeld = club.totalEventsHeld || 0;
@@ -2204,12 +2597,9 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
 router.post('/:id/toggle-certificates', protect, async (req, res) => {
   try {
     // Global coordinator / admin check
-    const isCoordinator = req.user.role === 'clubs_coordinator' || req.user.role === 'clubAdmin' || req.user.role === 'club_admin' || req.user.role === 'admin';
+    const isCoordinator = req.user.isAdmin === true || ['clubs_coordinator', 'clubAdmin', 'club_admin', 'admin', 'system_admin'].includes(req.user.role);
 
-    // Allow rep (dbu10175692) or the actual president of the club being toggled
-    const isDemoRep = req.user.username === 'dbu10175692';
-
-    // We need the club to validate the president check, so fetch it first
+    // Fetch club to verify leadership assignment
     const club = await Club.findById(req.params.id);
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
@@ -2218,7 +2608,7 @@ router.post('/:id/toggle-certificates', protect, async (req, res) => {
     const isClubPresident = club.leadership && club.leadership.president &&
       String(club.leadership.president) === String(req.user._id);
 
-    if (!isCoordinator && !isDemoRep && !isClubPresident) {
+    if (!isCoordinator && !isClubPresident) {
       return res.status(403).json({ success: false, message: 'Access denied. Only the Club Representative or Coordinator can toggle certificates.' });
     }
 

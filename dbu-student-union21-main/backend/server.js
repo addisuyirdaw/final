@@ -6,7 +6,9 @@ const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
 const rateLimit = require("express-rate-limit");
-require("dotenv").config();
+if (process.env.NODE_ENV !== "test") {
+  require("dotenv").config();
+}
 
 // Import routes
 const authRoutes = require("./routes/auth");
@@ -48,15 +50,34 @@ const { runMigrations } = require('./utils/migrationRunner');
 
 const app = express();
 
+// Trust reverse-proxy headers (Render / Vercel) so IP rate limits track real client IPs, not shared campus NAT
+app.set('trust proxy', 1);
+
 // Security middleware
 app.use(helmet({
   crossOriginResourcePolicy: false, // Allow images/files to be loaded cross-origin (needed for frontend on :5173 loading uploads from :5000)
 }));
 
+const allowedCorsOrigins = new Set(
+  [
+    'https://dbu-ss.vercel.app',
+    ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',').map((u) => u.trim()) : []),
+  ]
+    .map((u) => u.replace(/\/$/, ''))
+    .filter(Boolean)
+);
+
 const corsOptions = {
   origin: (origin, callback) => {
-    // Reflect origin to dynamically allow all origins with credentials (Vercel, localhost, Localtunnel, etc.)
-    callback(null, true);
+    // Allow non-browser / same-origin requests without an Origin header
+    if (!origin) return callback(null, true);
+    const cleanOrigin = origin.replace(/\/$/, '');
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanOrigin);
+    if (allowedCorsOrigins.has(cleanOrigin) || (process.env.NODE_ENV !== 'production' && isLocalOrigin)) {
+      return callback(null, true);
+    }
+    // Disallow CORS headers cleanly without throwing a 500 server error to non-browser clients
+    return callback(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -102,7 +123,18 @@ const fs = require('fs');
 // Serve the uploads directory statically — always relative to this server.js file (backend/)
 const uploadsPath = path.join(__dirname, 'uploads');
 console.log("✅ Serving static uploads from:", uploadsPath);
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 app.use('/uploads', (req, res, next) => {
+  const cleanUrl = req.url.split('?')[0];
+  // Never serve activity report attachments statically without authentication & status authorization.
+  // Authorized callers must use GET /api/reports/download/:filename (enforced by protect + report RBAC).
+  if (/^\/reports(\/|$)/i.test(cleanUrl)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Direct static access to report attachments is disabled. Use /api/reports/download/:filename.',
+    });
+  }
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   next();
 }, express.static(uploadsPath), async (req, res, next) => {
@@ -129,78 +161,65 @@ app.use('/uploads', (req, res, next) => {
   };
 
   try {
-    // 1. /uploads/reports/:filename  →  ActivityReport.fileData
-    const reportsMatch = cleanUrl.match(/^\/reports\/([^/]+)$/i);
-    if (reportsMatch) {
-      const filename = reportsMatch[1];
-      const filePath = path.join(uploadsPath, 'reports', filename);
-      const ActivityReport = require('./models/ActivityReport');
-      const report = await ActivityReport.findOne({ fileUrl: { $regex: filename } }).select('+fileData');
-      if (report && report.fileData) {
-        return healAndServe(filePath, Buffer.from(report.fileData, 'base64'));
-      }
-      return next();
-    }
-
-    // 2. /uploads/carousel/:filename  →  Carousel.fileData
+    // 1. /uploads/carousel/:filename  →  Carousel.fileData
     const carouselMatch = cleanUrl.match(/^\/carousel\/([^/]+)$/i);
     if (carouselMatch) {
-      const filename = carouselMatch[1];
+      const filename = path.basename(carouselMatch[1]);
       const filePath = path.join(uploadsPath, 'carousel', filename);
       const Carousel = require('./models/Carousel');
-      const slide = await Carousel.findOne({ imageUrl: { $regex: filename } }).select('+fileData');
+      const slide = await Carousel.findOne({ imageUrl: { $regex: `${escapeRegex(filename)}$` } }).select('+fileData');
       if (slide && slide.fileData) {
         return healAndServe(filePath, Buffer.from(slide.fileData, 'base64'));
       }
       return next();
     }
 
-    // 3. /uploads/profiles/:filename  →  User.profileImageData
+    // 2. /uploads/profiles/:filename  →  User.profileImageData
     const profilesMatch = cleanUrl.match(/^\/profiles\/([^/]+)$/i);
     if (profilesMatch) {
-      const filename = profilesMatch[1];
+      const filename = path.basename(profilesMatch[1]);
       const filePath = path.join(uploadsPath, 'profiles', filename);
       const User = require('./models/User');
-      const user = await User.findOne({ profileImage: { $regex: filename } }).select('+profileImageData');
+      const user = await User.findOne({ profileImage: { $regex: `${escapeRegex(filename)}$` } }).select('+profileImageData');
       if (user && user.profileImageData) {
         return healAndServe(filePath, Buffer.from(user.profileImageData, 'base64'));
       }
       return next();
     }
 
-    // 4. /uploads/leadership/:filename  →  Staff.fileData  (uploaded via /api/leadership)
+    // 3. /uploads/leadership/:filename  →  Staff.fileData  (uploaded via /api/leadership)
     const leadershipMatch = cleanUrl.match(/^\/leadership\/([^/]+)$/i);
     if (leadershipMatch) {
-      const filename = leadershipMatch[1];
+      const filename = path.basename(leadershipMatch[1]);
       const filePath = path.join(uploadsPath, 'leadership', filename);
       const Staff = require('./models/Staff');
-      const profile = await Staff.findOne({ imageUrl: { $regex: filename } }).select('+fileData');
+      const profile = await Staff.findOne({ imageUrl: { $regex: `${escapeRegex(filename)}$` } }).select('+fileData');
       if (profile && profile.fileData) {
         return healAndServe(filePath, Buffer.from(profile.fileData, 'base64'));
       }
       return next();
     }
 
-    // 5. /uploads/templates/:filename  →  Template.fileData
+    // 4. /uploads/templates/:filename  →  Template.fileData
     const templatesMatch = cleanUrl.match(/^\/templates\/([^/]+)$/i);
     if (templatesMatch) {
-      const filename = templatesMatch[1];
+      const filename = path.basename(templatesMatch[1]);
       const filePath = path.join(uploadsPath, 'templates', filename);
       const Template = require('./models/Template');
-      const tmpl = await Template.findOne({ pdfUrl: { $regex: filename } }).select('+fileData');
+      const tmpl = await Template.findOne({ pdfUrl: { $regex: `${escapeRegex(filename)}$` } }).select('+fileData');
       if (tmpl && tmpl.fileData) {
         return healAndServe(filePath, Buffer.from(tmpl.fileData, 'base64'));
       }
       return next();
     }
 
-    // 6. /uploads/:filename (root — uploaded via /api/staff POST/PUT which copies here)
+    // 5. /uploads/:filename (root — uploaded via /api/staff POST/PUT which copies here)
     const rootMatch = cleanUrl.match(/^\/([^/]+)$/i);
     if (rootMatch) {
-      const filename = rootMatch[1];
+      const filename = path.basename(rootMatch[1]);
       const filePath = path.join(uploadsPath, filename);
       const Staff = require('./models/Staff');
-      const profile = await Staff.findOne({ imageUrl: { $regex: filename } }).select('+fileData');
+      const profile = await Staff.findOne({ imageUrl: { $regex: `${escapeRegex(filename)}$` } }).select('+fileData');
       if (profile && profile.fileData) {
         return healAndServe(filePath, Buffer.from(profile.fileData, 'base64'));
       }
@@ -293,10 +312,13 @@ const connectDB = async () => {
 
   console.log("Attempting MongoDB connection to:", sanitizeMongoUri(uri));
 
+  const isLocalUri = /^mongodb:\/\/(localhost|127\.0\.0\.1)/i.test(uri);
+  const timeoutMs = isLocalUri ? 5000 : 20000;
+
   try {
     const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-      connectTimeoutMS: 5000,
+      serverSelectionTimeoutMS: timeoutMs,
+      connectTimeoutMS: timeoutMs,
     });
     console.log(`✅ MongoDB Connected (Persistent): ${conn.connection.host}`);
     console.log(`✅ Database: ${conn.connection.name}`);

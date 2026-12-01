@@ -56,6 +56,22 @@ const errorHandler = (err, req, res, next) => {
     };
   }
 
+  // Multer upload errors (e.g., LIMIT_FILE_SIZE, invalid multipart field)
+  if (err.name === 'MulterError') {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file exceeds the maximum allowed size limit.'
+        : (err.message || 'Invalid file upload.');
+    error = {
+      message,
+      statusCode: 400
+    };
+  }
+
+  if (err.statusCode && !error.statusCode) {
+    error.statusCode = err.statusCode;
+  }
+
   // Handle headers already sent error
   if (res.headersSent) {
     console.error('Headers already sent, cannot send error response');

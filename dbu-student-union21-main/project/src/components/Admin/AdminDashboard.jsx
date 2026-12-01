@@ -28,13 +28,11 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
-import { apiService } from "../../services/api";
+import { apiService, API_ORIGIN as API_BASE } from "../../services/api";
 import { useElectionVisibility } from "../../contexts/FeatureVisibilityContext";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import { ClubPerformance } from "./ClubPerformance";
-
-const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "https://dbu-student-portal-2.onrender.com/api" : "http://localhost:5000/api")).replace(/\/api$/, "");
 
 // Create User Modal Component
 const CreateUserModal = ({ onClose, onSuccess }) => {

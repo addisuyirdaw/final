@@ -4,8 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { Upload, Trash2, Eye, EyeOff, Image, CheckCircle, AlertCircle, X, GripVertical } from "lucide-react";
-
-const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "https://dbu-student-portal-2.onrender.com/api" : "http://localhost:5000/api")).replace(/\/api$/, "");
+import { API_ORIGIN as API_BASE } from "../../services/api";
 
 export const CarouselAdmin = () => {
   const { user } = useAuth();
@@ -43,13 +42,13 @@ export const CarouselAdmin = () => {
     }
   };
 
-  const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-  const isExecutive = user && user.name && executiveNames.some(n => user.name.includes(n));
+  const privilegedRoles = ["admin", "system_admin", "council_president", "council_secretary", "clubs_coordinator", "academic_affairs"];
+  const isPrivileged = Boolean(user?.isAdmin || privilegedRoles.includes(user?.role));
 
   useEffect(() => {
-    if (!user?.isAdmin && !isExecutive) { navigate("/"); return; }
+    if (!isPrivileged) { navigate("/"); return; }
     fetchSlides();
-  }, [user]);
+  }, [user, isPrivileged]);
 
   const handleFiles = (files) => {
     const file = files[0];

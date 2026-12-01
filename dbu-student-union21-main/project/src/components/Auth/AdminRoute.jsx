@@ -8,7 +8,7 @@ export function AdminRoute({ children }) {
   const isAdministrator =
     user &&
     (user.isAdmin === true ||
-      ["admin", "system_admin", "president", "academic_affairs", "clubs_coordinator"].includes(user.role));
+      ["admin", "system_admin", "council_president", "council_secretary", "academic_affairs", "clubs_coordinator"].includes(user.role));
 
   if (!isAdministrator) {
     return <Navigate to="/dashboard" replace />;

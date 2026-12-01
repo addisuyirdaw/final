@@ -22,12 +22,11 @@ export function PresidentRoute({ children }) {
   const isDedicatedSuperAdmin = userIdentifier === "dbu10101030";
   const isElectoralCommittee = user && (user.role === "electoral_admin" || user.role === "asmerach_committee");
 
-  // All 17 club coordinators/representatives hold the generic role 'president' in the database,
-  // so any user with role 'president' whose username is NOT dbu10101020 is a Club President!
+  // All non-admin users holding generic 'president' (club reps) or club roles are excluded from Union President routes
   const isClubUser =
     user &&
     (!allowedUsernames.includes(userIdentifier) && (
-      (user.role === "president" || user.role === "council_president") ||
+      (user.role === "president" && user.isAdmin !== true) ||
       user.role === "club_admin" ||
       user.role === "clubs_coordinator" ||
       user.role === "club_coordinator" ||
@@ -38,9 +37,7 @@ export function PresidentRoute({ children }) {
       user.role === "club_rep" ||
       Boolean(user.clubId) ||
       Boolean(user.club) ||
-      user.username === "dbu10101040" ||
-      Boolean(user.name && user.name.toLowerCase().includes("yirga")) ||
-      Boolean(user.username && user.username.toLowerCase().includes("yirga"))
+      userIdentifier === "dbu10101040"
     ));
 
   const isAuthorizedOfficial = (isDedicatedPresident || isDedicatedSuperAdmin || isElectoralCommittee) && !isClubUser;

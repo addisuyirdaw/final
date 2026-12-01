@@ -13,13 +13,24 @@ const normalizeApiUrl = (url) => {
   return cleaned;
 };
 
+export const CANONICAL_PROD_API_URL = 'https://dbu-student-union-api.onrender.com/api';
+
 const rawApiUrl =
   import.meta.env.VITE_API_URL ||
-  (import.meta.env.PROD
-    ? 'https://dbu-student-portal-2.onrender.com/api'
-    : '/api');
+  (import.meta.env.PROD ? CANONICAL_PROD_API_URL : '/api');
 
-const API_BASE_URL = normalizeApiUrl(rawApiUrl);
+export const API_BASE_URL = normalizeApiUrl(rawApiUrl);
+
+// Canonical backend origin (without /api) for asset URLs (/uploads/*) and fetch callers
+export const API_ORIGIN = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD
+    ? CANONICAL_PROD_API_URL
+    : `http://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:5000/api`)
+)
+  .trim()
+  .replace(/\/+$/, '')
+  .replace(/\/api$/, '');
 
 // Global Axios configuration and instance
 axios.defaults.headers.common['bypass-tunnel-reminder'] = 'true';
@@ -499,6 +510,16 @@ class ApiService {
     });
   }
 
+  async withdrawClubApplication(id) {
+    return this.request(`/clubs/${id}/withdraw`, {
+      method: 'POST'
+    });
+  }
+
+  async getMyClubMemberships() {
+    return this.request('/clubs/my-memberships');
+  }
+
   async getClubJoinRequests(id) {
     return this.request(`/clubs/${id}/join-requests`);
   }
@@ -564,9 +585,10 @@ class ApiService {
     });
   }
 
-  async rejectClubMember(clubId, memberId) {
+  async rejectClubMember(clubId, memberId, reason = '') {
     return this.request(`/clubs/${clubId}/members/${memberId}/reject`, {
-      method: 'PATCH'
+      method: 'PATCH',
+      ...(reason && reason.trim() ? { body: JSON.stringify({ reason: reason.trim() }) } : {})
     });
   }
 
@@ -595,6 +617,13 @@ class ApiService {
     return this.request(`/clubs/${clubId}/assign-leader`, {
       method: 'PATCH',
       body: JSON.stringify({ userId })
+    });
+  }
+
+  async assignClubOfficerRole(clubId, roleKey, userId) {
+    return this.request(`/clubs/${clubId}/leadership-roles`, {
+      method: 'PATCH',
+      body: JSON.stringify({ roleKey, userId: userId || null })
     });
   }
 
@@ -1378,6 +1407,33 @@ class ApiService {
 
   async getPresidentProposalDashboard() {
     return this.request('/proposals/president/dashboard');
+  }
+
+  async downloadReportFile(fileUrlOrName, fileName) {
+    const rawName = String(fileUrlOrName || '').split('/').pop();
+    if (!rawName) throw new Error('No report file available.');
+    const url = `${this.baseURL}/reports/download/${encodeURIComponent(rawName)}`;
+    const user = JSON.parse(localStorage.getItem('user') || '{}');
+    const token = localStorage.getItem('token') || user.token;
+    const response = await fetch(url, {
+      headers: {
+        'bypass-tunnel-reminder': 'true',
+        ...(token && { Authorization: `Bearer ${token}` }),
+      },
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.message || 'Failed to download report file.');
+    }
+    const blob = await response.blob();
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = fileName || rawName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(downloadUrl);
   }
 
   async downloadProposalFile(proposalId, version, fileName) {

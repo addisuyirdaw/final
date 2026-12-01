@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const Post = require('../models/Post');
 const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
 const { validatePost } = require('../middleware/validation');

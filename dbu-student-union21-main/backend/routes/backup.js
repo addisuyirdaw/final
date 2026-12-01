@@ -11,7 +11,7 @@
 const express = require("express");
 const router = express.Router();
 const multer = require("multer");
-const { protect, superAdminOnly } = require("../middleware/auth");
+const { protect, systemAdminOnly } = require("../middleware/auth");
 const {
 	generateBackupData,
 	sendBackupEmail,
@@ -29,7 +29,7 @@ const upload = multer({
  * @desc    Download full database backup as a JSON file
  * @access  Private (Super Admin only)
  */
-router.get("/export", protect, superAdminOnly, async (req, res) => {
+router.get("/export", protect, systemAdminOnly, async (req, res) => {
 	try {
 		console.log(`[BackupAPI] User ${req.user.username} (${req.user.role}) initiated backup export`);
 
@@ -62,7 +62,7 @@ router.get("/export", protect, superAdminOnly, async (req, res) => {
 router.post(
 	"/import",
 	protect,
-	superAdminOnly,
+	systemAdminOnly,
 	upload.single("backup"),
 	async (req, res) => {
 		try {
@@ -120,7 +120,7 @@ router.post(
  * @desc    Manually trigger email backup dispatch
  * @access  Private (Super Admin only)
  */
-router.post("/email", protect, superAdminOnly, async (req, res) => {
+router.post("/email", protect, systemAdminOnly, async (req, res) => {
 	try {
 		console.log(`[BackupAPI] User ${req.user.username} triggered manual backup email`);
 		const recipient = req.body.recipient || null;
@@ -147,7 +147,7 @@ router.post("/email", protect, superAdminOnly, async (req, res) => {
  * @desc    Get collection stats and backup overview
  * @access  Private (Super Admin only)
  */
-router.get("/status", protect, superAdminOnly, async (req, res) => {
+router.get("/status", protect, systemAdminOnly, async (req, res) => {
 	try {
 		const backupData = await generateBackupData();
 		return res.status(200).json({

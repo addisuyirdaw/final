@@ -3,39 +3,9 @@ const router = express.Router({ mergeParams: true }); // mergeParams: true to ac
 const mongoose = require('mongoose');
 const Club = require('../models/Club');
 const Project = require('../models/Project');
-const { protect, optionalAuth } = require('../middleware/auth');
+const { protect, optionalAuth, checkIsClubAuthorized } = require('../middleware/auth');
 
-// ---------------------------------------------------------------------------
-// Helper: determine if user is authorized to manage a specific club
-// Mirrors checkIsClubAuthorized from clubs.js — kept separate to avoid coupling
-// ---------------------------------------------------------------------------
-const isClubAuthorized = (club, user) => {
-  if (!user || !club) return false;
-  const userIdStr = (user._id || user.id || '').toString();
-  const getLeaderId = (leader) => {
-    if (!leader) return '';
-    return (leader._id || leader).toString();
-  };
-
-  const isLeader =
-    getLeaderId(club.leadership?.president) === userIdStr ||
-    getLeaderId(club.leadership?.vicePresident) === userIdStr ||
-    getLeaderId(club.leadership?.secretary) === userIdStr ||
-    getLeaderId(club.leadership?.treasurer) === userIdStr;
-
-  const privilegedRoles = ['admin', 'president', 'council_president', 'system_admin', 'clubs_coordinator'];
-  const executiveNames = ['Giziew', 'Sintayew', 'Sintayehu', 'Genete', 'Kalkidan'];
-  const isExecutive = user.name && executiveNames.some((name) => user.name.includes(name));
-
-  const isElevated =
-    user.isAdmin === true ||
-    privilegedRoles.includes(user.role) ||
-    user.role === 'admin' ||
-    user.username === 'dbu10101030' ||
-    isExecutive;
-
-  return Boolean(isLeader || isElevated);
-};
+const isClubAuthorized = checkIsClubAuthorized;
 
 // ---------------------------------------------------------------------------
 // Helper: validate clubId param

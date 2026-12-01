@@ -1,23 +1,18 @@
 import React, { useState } from 'react';
-import { Mail, ArrowLeft, Link2, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Mail, ArrowLeft, CheckCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import toast from 'react-hot-toast';
 
 export function ForgotPassword() {
     const [identifier, setIdentifier] = useState('');
     const [isLoading, setIsLoading] = useState(false);
-    const [resetUrl, setResetUrl] = useState(null);
-    const [devNote, setDevNote] = useState(null);
     const [sent, setSent] = useState(false);
-    const navigate = useNavigate();
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setIsLoading(true);
-        setResetUrl(null);
-        setDevNote(null);
 
         try {
             const data = await apiService.request('/auth/forgot-password', {
@@ -28,10 +23,6 @@ export function ForgotPassword() {
             if (data.success) {
                 setSent(true);
                 toast.success('Request processed!');
-                if (data.resetUrl) {
-                    setResetUrl(data.resetUrl);
-                    setDevNote(data.devNote);
-                }
             } else {
                 toast.error(data.message || 'Error sending reset email');
             }
@@ -121,38 +112,8 @@ export function ForgotPassword() {
                                 </div>
                             </div>
 
-                            {/* Dev-mode direct link */}
-                            {resetUrl && (
-                                <motion.div
-                                    initial={{ opacity: 0, scale: 0.97 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3"
-                                >
-                                    <div className="flex items-center gap-2 text-amber-800 font-semibold text-sm">
-                                        <AlertTriangle className="w-4 h-4" />
-                                        Email not received? Use the direct link below:
-                                    </div>
-                                    {devNote && (
-                                        <p className="text-xs text-amber-700 italic">{devNote}</p>
-                                    )}
-                                    <a
-                                        href={resetUrl}
-                                        className="flex items-center gap-2 w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold rounded-lg transition-colors text-center justify-center"
-                                    >
-                                        <Link2 className="w-4 h-4" />
-                                        Click Here to Reset Your Password
-                                    </a>
-                                    <p className="text-xs text-amber-600 break-all">
-                                        {resetUrl}
-                                    </p>
-                                    <p className="text-xs text-red-600 font-medium">
-                                        ⏰ This link expires in <strong>10 minutes</strong>.
-                                    </p>
-                                </motion.div>
-                            )}
-
                             <button
-                                onClick={() => { setSent(false); setIdentifier(''); setResetUrl(null); }}
+                                onClick={() => { setSent(false); setIdentifier(''); }}
                                 className="w-full py-2.5 px-4 text-sm text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors"
                             >
                                 Try a different email / username

@@ -7,7 +7,9 @@ export const FINANCIAL_ROLES = [
   "admin",
   "system_admin",
   "clubs_coordinator",
-  "president",
+  "council_president",
+  "council_secretary",
+  "audit_finance",
 ];
 
 export function FinancialRoute({ children }) {

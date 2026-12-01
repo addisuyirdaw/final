@@ -103,17 +103,34 @@ export const BudgetDashboard = () => {
         search: searchTerm.trim() || undefined,
       });
 
-      if (res.data?.success) {
+      if (res?.success) {
+        const s = res.summary || {};
         setData({
-          transactions: res.data.data.transactions || [],
-          totals: res.data.data.totals || {
+          transactions: res.transactions || [],
+          totals: {
+            totalAllocations: s.totalAllocated || 0,
+            totalDonations: s.totalDonations || 0,
+            totalExpenses: s.totalExpenses || 0,
+            totalGrants: s.totalGrantsDisbursed || 0,
+            currentBalance: s.currentBalance || 0,
+          },
+          stats: {
+            totalInflow: s.totalIncome || 0,
+            totalOutflow: s.totalOutflow || 0,
+            transactionCount: s.totalTransactionsCount || 0,
+          },
+        });
+      } else if (res.data?.success) {
+        setData({
+          transactions: res.data.data?.transactions || [],
+          totals: res.data.data?.totals || {
             totalAllocations: 0,
             totalDonations: 0,
             totalExpenses: 0,
             totalGrants: 0,
             currentBalance: 0,
           },
-          stats: res.data.data.stats || { totalInflow: 0, totalOutflow: 0, transactionCount: 0 },
+          stats: res.data.data?.stats || { totalInflow: 0, totalOutflow: 0, transactionCount: 0 },
         });
       }
     } catch (err) {

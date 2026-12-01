@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { API_ORIGIN } from '../services/api';
 
 const FeatureVisibilityContext = createContext({
   electionVisible: true,
@@ -20,13 +21,7 @@ export const FeatureVisibilityProvider = ({ children }) => {
 
   const fetchConfig = useCallback(async () => {
     try {
-      const API_BASE_URL =
-        import.meta.env.VITE_API_URL ||
-        (import.meta.env.PROD
-          ? 'https://dbu-student-union-api.onrender.com/api'
-          : `http://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:5000/api`);
-
-      const res = await fetch(`${API_BASE_URL}/config`);
+      const res = await fetch(`${API_ORIGIN}/api/config`);
       const data = await res.json();
       if (data && data.success) {
         setFeatures({

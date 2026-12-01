@@ -1,7 +1,7 @@
 const express = require('express');
 const Message = require('../models/Message');
 const Club = require('../models/Club');
-const { protect } = require('../middleware/auth');
+const { protect, checkIsClubAuthorized } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -40,11 +40,7 @@ router.get('/club/:clubId', protect, async (req, res) => {
     const club = await Club.findById(req.params.clubId);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
 
-    const isLeader = (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president' ||
-      req.user.role === 'clubs_coordinator' ||
-      req.user.isAdmin;
+    const isLeader = checkIsClubAuthorized(club, req.user);
 
     if (!isLeader) return res.status(403).json({ success: false, message: 'Not authorized for this inbox' });
 
@@ -71,13 +67,7 @@ router.patch('/:msgId/reply', protect, async (req, res) => {
     if (!message) return res.status(404).json({ success: false, message: 'Message not found' });
 
     const club = message.club;
-    const isLeader = club && (
-      (club.leadership?.president?.toString() === req.user._id.toString()) ||
-      (club.leadership?.vicePresident?.toString() === req.user._id.toString()) ||
-      req.user.role === 'president' ||
-      req.user.role === 'clubs_coordinator' ||
-      req.user.isAdmin
-    );
+    const isLeader = checkIsClubAuthorized(club, req.user);
 
     if (!isLeader) return res.status(403).json({ success: false, message: 'Not authorized to reply to this message' });
 

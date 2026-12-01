@@ -123,7 +123,8 @@ class ClubService {
       try {
         const query = [];
         if (resolvedStudentId) {
-          query.push({ username: new RegExp(`^${resolvedStudentId}$`, 'i') });
+          const safeId = String(resolvedStudentId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          query.push({ username: new RegExp(`^${safeId}$`, 'i') });
         }
         if (resolvedEmail) {
           query.push({ email: resolvedEmail });
@@ -189,22 +190,42 @@ class ClubService {
     const isAutoApprove = Boolean(targetUser && !isRotaract && club.requireApproval === false);
     const memberStatus = isAutoApprove ? 'approved' : 'pending';
 
-    club.members.push({
-      user: targetUser ? targetUser._id : null,
-      studentId: resolvedStudentId || (targetUser ? targetUser.username : ''),
-      fullName: resolvedFullName,
-      department: resolvedDepartment,
-      year: resolvedYear,
-      contact: resolvedContact,
-      phone: resolvedPhone,
-      email: resolvedEmail,
-      background: resolvedBackground,
-      applicationData: applicationData || null,
-      role: 'member',
-      status: memberStatus,
-      joinedAt: new Date(),
-      ...(isAutoApprove ? { approvedAt: new Date() } : {})
-    });
+    if (existingMember && (existingMember.status === 'rejected' || existingMember.status === 'withdrawn')) {
+      existingMember.user = targetUser ? targetUser._id : existingMember.user || null;
+      existingMember.studentId = resolvedStudentId || (targetUser ? targetUser.username : existingMember.studentId || '');
+      existingMember.fullName = resolvedFullName;
+      existingMember.department = resolvedDepartment;
+      existingMember.year = resolvedYear;
+      existingMember.contact = resolvedContact;
+      existingMember.phone = resolvedPhone;
+      existingMember.email = resolvedEmail;
+      existingMember.background = resolvedBackground;
+      existingMember.applicationData = applicationData || null;
+      existingMember.role = 'member';
+      existingMember.status = memberStatus;
+      existingMember.joinedAt = new Date();
+      existingMember.approvedAt = isAutoApprove ? new Date() : undefined;
+      existingMember.rejectedAt = undefined;
+      existingMember.withdrawnAt = undefined;
+      existingMember.rejectionReason = undefined;
+    } else {
+      club.members.push({
+        user: targetUser ? targetUser._id : null,
+        studentId: resolvedStudentId || (targetUser ? targetUser.username : ''),
+        fullName: resolvedFullName,
+        department: resolvedDepartment,
+        year: resolvedYear,
+        contact: resolvedContact,
+        phone: resolvedPhone,
+        email: resolvedEmail,
+        background: resolvedBackground,
+        applicationData: applicationData || null,
+        role: 'member',
+        status: memberStatus,
+        joinedAt: new Date(),
+        ...(isAutoApprove ? { approvedAt: new Date() } : {})
+      });
+    }
 
     await club.save();
 
