@@ -1625,6 +1625,13 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
   try {
     const { userId } = req.body;
 
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid student userId is required.'
+      });
+    }
+
     // Only allow for systemic admin (dbu10101040) or explicit coordinator role
     const isMainCoordinator = req.user.role === 'admin' ||
       req.user.role === 'clubs_coordinator';
@@ -1644,7 +1651,7 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       });
     }
 
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).lean();
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -1652,10 +1659,22 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       });
     }
 
-    // Demote old president safely if not privileged and not leading another club
-    if (club.leadership.president && club.leadership.president.toString() !== userId.toString()) {
+    if (!club.leadership) {
+      club.leadership = {};
+    }
+    if (!Array.isArray(club.members)) {
+      club.members = [];
+    }
+
+    const targetUserIdStr = user._id.toString();
+    const prevPresidentIdStr = club.leadership.president
+      ? club.leadership.president.toString()
+      : null;
+
+    // Demote old president safely via atomic update if not privileged and not leading another club
+    if (prevPresidentIdStr && prevPresidentIdStr !== targetUserIdStr) {
       try {
-        const oldPresidentUser = await User.findById(club.leadership.president);
+        const oldPresidentUser = await User.findById(prevPresidentIdStr).lean();
         if (
           oldPresidentUser &&
           !oldPresidentUser.isAdmin &&
@@ -1666,45 +1685,63 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
             'leadership.president': oldPresidentUser._id,
           });
           if (!leadsAnotherClub) {
-            oldPresidentUser.role = 'student';
-            await oldPresidentUser.save();
+            await User.findByIdAndUpdate(
+              oldPresidentUser._id,
+              { $set: { role: 'student' } },
+              { runValidators: false }
+            );
           }
         }
-        // Also update in members array
-        const oldMember = club.members.find(m => m.user.toString() === club.leadership.president.toString());
+        // Also update in members array (null-safe for guest/unlinked entries)
+        const oldMember = club.members.find(
+          (m) => m && m.user && (m.user._id || m.user).toString() === prevPresidentIdStr
+        );
         if (oldMember) oldMember.role = 'member';
       } catch (err) {
-        console.warn('Old president demotion failed:', err.message);
+        console.warn('Old president demotion failed:', err.name, err.message);
       }
     }
 
-    // Only promote plain student accounts to club_leader (never pollute global 'president' role or overwrite admin roles)
+    // Atomic targeted update avoids failing on unrelated legacy User validation fields
+    const userUpdateFields = { clubId: club._id };
     if (user.role === 'student') {
-      user.role = 'club_leader';
+      userUpdateFields.role = 'club_leader';
     }
-    user.clubId = club._id;
-    await user.save();
+    await User.findByIdAndUpdate(
+      user._id,
+      {
+        $set: userUpdateFields,
+        $addToSet: { joinedClubs: club._id }
+      },
+      { new: true, runValidators: false }
+    );
 
     // Update club leadership
     club.leadership.president = user._id;
 
-    // Add to members if not already there, and ensure approved status
-    const existingMember = club.members.find(m => m.user.toString() === userId.toString());
+    // Add to members if not already there, and ensure approved status (null-safe for guest members)
+    const existingMember = club.members.find(
+      (m) => m && m.user && (m.user._id || m.user).toString() === targetUserIdStr
+    );
     if (existingMember) {
       existingMember.status = 'approved';
+      if (!existingMember.approvedAt) existingMember.approvedAt = new Date();
       existingMember.role = 'president';
     } else {
       club.members.push({
         user: user._id,
-        fullName: user.name,
-        department: user.department || 'N/A',
-        year: user.year || 'N/A',
+        studentId: user.username || user.studentId || '',
+        fullName: user.name || 'Club Representative',
+        department: (user.department && String(user.department).trim()) ? String(user.department).trim() : 'N/A',
+        year: (user.year && String(user.year).trim()) ? String(user.year).trim() : 'N/A',
+        email: user.email || '',
         role: 'president',
-        status: 'approved'
+        status: 'approved',
+        approvedAt: new Date()
       });
     }
 
-    await club.save();
+    await club.save({ validateModifiedOnly: true });
 
     // Populate leadership before returning
     await club.populate('leadership.president', 'name email studentId profileImage');
@@ -1712,7 +1749,7 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
     // Send confirmation email
     try {
       if (user.email) {
-        await sendRepresentativeAppointmentEmail(user.email, user.name, club.name);
+        await sendRepresentativeAppointmentEmail(user.email, user.name || 'Representative', club.name);
       }
     } catch (err) {
       console.warn('Representative appointment email failed:', err.message);
@@ -1720,11 +1757,17 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
 
     res.json({
       success: true,
-      message: `Successfully assigned ${user.name} as the Representative for ${club.name}`,
+      message: `Successfully assigned ${user.name || 'Representative'} as the Representative for ${club.name}`,
       club
     });
   } catch (error) {
-    console.error('Assign rep error:', error);
+    console.error('Assign rep error:', error.name, error.message);
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: error.message || 'Invalid data while assigning representative'
+      });
+    }
     res.status(500).json({
       success: false,
       message: 'Server error assigning representative'
@@ -1769,6 +1812,9 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
     if (!club.leadership) {
       club.leadership = {};
     }
+    if (!Array.isArray(club.members)) {
+      club.members = [];
+    }
 
     const previousUserId = club.leadership[roleKey] ? club.leadership[roleKey].toString() : null;
 
@@ -1776,15 +1822,21 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
       club.leadership[roleKey] = null;
       if (previousUserId) {
         const prevMember = club.members.find(
-          (m) => m.user && m.user.toString() === previousUserId
+          (m) => m && m.user && (m.user._id || m.user).toString() === previousUserId
         );
         if (prevMember && prevMember.role === roleMap[roleKey]) {
           prevMember.role = 'member';
         }
       }
-      await club.save();
+      await club.save({ validateModifiedOnly: true });
     } else {
-      const targetUser = await User.findById(userId).select('name username department year email');
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid student userId'
+        });
+      }
+      const targetUser = await User.findById(userId).select('name username department year email').lean();
       if (!targetUser) {
         return res.status(404).json({
           success: false,
@@ -1794,7 +1846,7 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
 
       if (previousUserId && previousUserId !== targetUser._id.toString()) {
         const prevMember = club.members.find(
-          (m) => m.user && m.user.toString() === previousUserId
+          (m) => m && m.user && (m.user._id || m.user).toString() === previousUserId
         );
         if (prevMember && prevMember.role === roleMap[roleKey]) {
           prevMember.role = 'member';
@@ -1804,7 +1856,7 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
       club.leadership[roleKey] = targetUser._id;
 
       const existingMember = club.members.find(
-        (m) => m.user && m.user.toString() === targetUser._id.toString()
+        (m) => m && m.user && (m.user._id || m.user).toString() === targetUser._id.toString()
       );
       if (existingMember) {
         existingMember.status = 'approved';
@@ -1815,8 +1867,8 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
           user: targetUser._id,
           studentId: targetUser.username || '',
           fullName: targetUser.name || 'Club Officer',
-          department: targetUser.department || 'N/A',
-          year: targetUser.year || 'N/A',
+          department: (targetUser.department && String(targetUser.department).trim()) ? String(targetUser.department).trim() : 'N/A',
+          year: (targetUser.year && String(targetUser.year).trim()) ? String(targetUser.year).trim() : 'N/A',
           email: targetUser.email || '',
           role: roleMap[roleKey],
           status: 'approved',
@@ -1824,7 +1876,7 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
         });
       }
 
-      await club.save();
+      await club.save({ validateModifiedOnly: true });
     }
 
     await club.populate('leadership.president', 'name email studentId profileImage');
@@ -1841,7 +1893,13 @@ router.patch('/:id/leadership-roles', protect, async (req, res) => {
       club
     });
   } catch (error) {
-    console.error('Update leadership role error:', error);
+    console.error('Update leadership role error:', error.name, error.message);
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: error.message || 'Invalid data while updating club leadership role'
+      });
+    }
     res.status(500).json({
       success: false,
       message: 'Server error updating club leadership role'
