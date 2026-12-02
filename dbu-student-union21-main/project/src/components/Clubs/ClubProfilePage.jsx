@@ -158,7 +158,9 @@ export function ClubProfilePage() {
   const memberCount = getVerifiedMemberCount(club);
   const membershipStatus = getUserMembershipStatus(club, user);
   const isOpen = isClubOpenForApplications(club);
-  const isInstitutionalAdmin = Boolean(user?.isAdmin === true);
+  const isInstitutionalAdmin = Boolean(
+    user?.isAdmin === true || user?.role === "campus_admin"
+  );
   const canManageClub = isAuthorizedClubManager(club, user);
   const isApprovedMember = membershipStatus === "approved";
 

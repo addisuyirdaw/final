@@ -20,7 +20,27 @@ const Certificate = require('../models/Certificate');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { sendRepresentativeAppointmentEmail, sendMemberApprovalEmail, sendRestrictionEmail, sendUnrestrictionEmail } = require('../utils/emailService');
-const { protect, adminOnly, optionalAuth, clubLeader, checkIsClubAuthorized } = require('../middleware/auth');
+const {
+  protect,
+  adminOnly,
+  clubAdminOnly,
+  optionalAuth,
+  clubLeader,
+  checkIsClubAuthorized,
+  isCampusAdmin,
+  isGlobalClubOversight,
+  isCampusMatch,
+  buildCampusFilterQuery,
+  normalizeCampus
+} = require('../middleware/auth');
+
+const VALID_CLUB_CAMPUSES = [
+  'Main Campus',
+  'Mehal Meda',
+  'Mehal Meda Campus',
+  'Asrat Woldeyes Tena Campus',
+  'Asrat Woldeyes Health Science Campus'
+];
 const { validateClub } = require('../middleware/validation');
 const clubService = require('../services/clubService');
 
@@ -40,23 +60,25 @@ router.get('/', optionalAuth, async (req, res) => {
     // Build query
     let query = {};
 
-    // Only show active clubs to non-admin users
-    if (!req.user || !req.user.isAdmin) {
+    // Only show active clubs to public/students; campus_admin can view non-active only within their managedCampus
+    if (isGlobalClubOversight(req.user)) {
+      if (status) query.status = status;
+    } else if (isCampusAdmin(req.user)) {
+      if (status && status !== 'active') {
+        query.status = status;
+        query.$and = query.$and || [];
+        query.$and.push(buildCampusFilterQuery(req.user.managedCampus));
+      } else {
+        query.status = status || 'active';
+      }
+    } else {
       query.status = 'active';
-    } else if (status) {
-      query.status = status;
     }
 
     if (category) query.category = category;
     if (campus && campus !== 'All' && campus !== 'All Campuses') {
-      if (campus === 'Main Campus') {
-        query.$and = query.$and || [];
-        query.$and.push({
-          $or: [{ campus: 'Main Campus' }, { campus: { $exists: false } }, { campus: null }, { campus: '' }]
-        });
-      } else {
-        query.campus = campus;
-      }
+      query.$and = query.$and || [];
+      query.$and.push(buildCampusFilterQuery(campus));
     }
 
     if (search) {
@@ -464,28 +486,31 @@ router.get('/events/my-upcoming', protect, async (req, res) => {
 // @desc    Get club statistics
 // @route   GET /api/clubs/stats/overview
 // @access  Private/Admin
-router.get('/stats/overview', protect, adminOnly, async (req, res) => {
+router.get('/stats/overview', protect, clubAdminOnly, async (req, res) => {
   try {
-    const totalClubs = await Club.countDocuments();
-    const activeClubs = await Club.countDocuments({ status: 'active' });
-    const pendingClubs = await Club.countDocuments({ status: 'pending' });
-    const inactiveClubs = await Club.countDocuments({ status: 'inactive' });
+    const scopeFilter = req.campusScope || {};
+    const totalClubs = await Club.countDocuments(scopeFilter);
+    const activeClubs = await Club.countDocuments({ ...scopeFilter, status: 'active' });
+    const pendingClubs = await Club.countDocuments({ ...scopeFilter, status: 'pending' });
+    const inactiveClubs = await Club.countDocuments({ ...scopeFilter, status: 'inactive' });
 
     // Clubs by category
     const clubsByCategory = await Club.aggregate([
-      { $match: { category: { $exists: true, $ne: null } } },
+      { $match: { ...scopeFilter, category: { $exists: true, $ne: null } } },
       { $group: { _id: '$category', count: { $sum: 1 } } },
       { $sort: { count: -1 } }
     ]);
 
     // Total members across all clubs
     const memberStats = await Club.aggregate([
+      { $match: scopeFilter },
       { $project: { memberCount: { $size: '$members' } } },
       { $group: { _id: null, totalMembers: { $sum: '$memberCount' }, avgMembers: { $avg: '$memberCount' } } }
     ]);
 
     // Most popular clubs
     const popularClubs = await Club.aggregate([
+      { $match: scopeFilter },
       { $project: { name: 1, memberCount: { $size: '$members' } } },
       { $sort: { memberCount: -1 } },
       { $limit: 5 }
@@ -516,10 +541,11 @@ router.get('/stats/overview', protect, adminOnly, async (req, res) => {
 // @desc    Get institutional club performance insights
 // @route   GET /api/clubs/performance
 // @access  Private/Admin
-router.get('/performance', protect, adminOnly, async (req, res) => {
+router.get('/performance', protect, clubAdminOnly, async (req, res) => {
   try {
+    const scopeFilter = req.campusScope || {};
     const clubStats = await Club.aggregate([
-      { $match: { status: { $in: ['active', 'pending'] } } },
+      { $match: { ...scopeFilter, status: { $in: ['active', 'pending'] } } },
       {
         $project: {
           name: 1,
@@ -700,7 +726,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     // Check permissions for non-active clubs
     const isLeader = checkIsClubAuthorized(club, req.user);
 
-    if (club.status !== 'active' && !req.user?.isAdmin && !isLeader) {
+    if (club.status !== 'active' && !isGlobalClubOversight(req.user) && !isLeader) {
       return res.status(404).json({
         success: false,
         message: 'Club not found or access denied'
@@ -734,7 +760,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     clubObj.userMembershipStatus = userMembershipStatus;
     clubObj.userMembership = userMembership;
 
-    const canViewPrivateClubRoster = Boolean(req.user?.isAdmin || isLeader);
+    const canViewPrivateClubRoster = Boolean(isGlobalClubOversight(req.user) || isLeader);
     if (!canViewPrivateClubRoster) {
       // Do not expose private member lists, emails, phone numbers, or draft events to public/ordinary students
       clubObj.members = [];
@@ -791,13 +817,26 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
 // @desc    Create new club
 // @route   POST /api/clubs
-// @access  Private/Admin
-router.post('/', protect, adminOnly, validateClub, async (req, res) => {
+// @access  Private/Admin or Campus Admin
+router.post('/', protect, clubAdminOnly, validateClub, async (req, res) => {
   try {
     const { name, description, category, campus, founded, image, contactEmail, meetingSchedule, requirements } = req.body;
 
-    console.log('Received club data:', req.body);
-    console.log('User creating club:', req.user);
+    if (req.user.role === 'campus_admin') {
+      if (!normalizeCampus(req.user.managedCampus)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Campus Admin account does not have an assigned campus.'
+        });
+      }
+      if (campus && !isCampusMatch(campus, req.user.managedCampus)) {
+        return res.status(403).json({
+          success: false,
+          message: `Access Denied: Campus Admin can only create clubs in ${req.user.managedCampus}.`
+        });
+      }
+    }
+
     // Check if club name already exists
     const existingClub = await Club.findOne({
       name: { $regex: new RegExp(`^${name}$`, 'i') }
@@ -809,12 +848,16 @@ router.post('/', protect, adminOnly, validateClub, async (req, res) => {
       });
     }
 
-    const validCampuses = ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'];
+    const resolvedCampus =
+      req.user.role === 'campus_admin'
+        ? (campus && VALID_CLUB_CAMPUSES.includes(campus) ? campus : req.user.managedCampus)
+        : (VALID_CLUB_CAMPUSES.includes(campus) ? campus : 'Main Campus');
+
     const clubData = {
       name,
       description,
       category,
-      campus: validCampuses.includes(campus) ? campus : 'Main Campus',
+      campus: resolvedCampus,
       founded: founded || new Date().getFullYear().toString(),
       image: image || 'https://images.pexels.com/photos/3184291/pexels-photo-3184291.jpeg?auto=compress&cs=tinysrgb&w=400',
       contactEmail,
@@ -823,10 +866,7 @@ router.post('/', protect, adminOnly, validateClub, async (req, res) => {
       status: 'active'
     };
 
-    console.log('Creating club with data:', clubData);
     const club = await Club.create(clubData);
-
-    console.log('Club created successfully:', club);
 
     res.status(201).json({
       success: true,
@@ -884,7 +924,13 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
     if (name !== undefined && String(name).trim()) club.name = String(name).trim();
     if (description !== undefined) club.description = description;
     if (category !== undefined && String(category).trim()) club.category = category;
-    if (campus && ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'].includes(campus)) {
+    if (campus && VALID_CLUB_CAMPUSES.includes(campus)) {
+      if (isCampusAdmin(req.user) && !isCampusMatch(campus, req.user.managedCampus)) {
+        return res.status(403).json({
+          success: false,
+          message: `Access Denied: Campus Admin cannot move a club outside ${req.user.managedCampus}.`
+        });
+      }
       club.campus = campus;
     }
     if (image !== undefined) club.image = image;
@@ -960,8 +1006,8 @@ const executeWithTransaction = async (operation) => {
 
 // @desc    Delete club permanently and clean up related records
 // @route   DELETE /api/clubs/:id
-// @access  Private/Admin
-router.delete("/:id", protect, adminOnly, async (req, res) => {
+// @access  Private/Admin or Campus Admin
+router.delete("/:id", protect, clubAdminOnly, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -979,6 +1025,13 @@ router.delete("/:id", protect, adminOnly, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Club not found",
+      });
+    }
+
+    if (req.user.role === 'campus_admin' && !isCampusMatch(club.campus, req.user.managedCampus)) {
+      return res.status(403).json({
+        success: false,
+        message: `Access Denied: Campus Admin can only delete clubs in ${req.user.managedCampus}.`,
       });
     }
 
@@ -1324,7 +1377,9 @@ router.patch('/:id/members/:memberId/restrict', protect, clubLeader, async (req,
       });
     }
 
-    const isCoordinator = req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
+    const isCoordinator =
+      isGlobalClubOversight(req.user) ||
+      (isCampusAdmin(req.user) && isCampusMatch(club.campus, req.user.managedCampus));
     const isTargetCoordinator = targetUser.role === 'clubs_coordinator' || targetUser.username === 'dbu10101040';
     const isTargetRep = targetUser.role === 'president';
 
@@ -1420,7 +1475,9 @@ router.delete('/:id/members/:memberId', protect, clubLeader, async (req, res) =>
     }
 
     // 1. POWER HIERARCHY SECURITY
-    const isCoordinator = req.user.role === 'clubs_coordinator' || req.user.role === 'admin';
+    const isCoordinator =
+      isGlobalClubOversight(req.user) ||
+      (isCampusAdmin(req.user) && isCampusMatch(club.campus, req.user.managedCampus));
     const isTargetCoordinator = targetUser.role === 'clubs_coordinator' || targetUser.username === 'dbu10101040';
     const isTargetRep = targetUser.role === 'president' || targetUser.role === 'club_leader';
 
@@ -1632,14 +1689,13 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       });
     }
 
-    // Only allow for systemic admin (dbu10101040) or explicit coordinator role
-    const isMainCoordinator = req.user.role === 'admin' ||
-      req.user.role === 'clubs_coordinator';
+    const canAssignLeader =
+      isGlobalClubOversight(req.user) || req.user.role === 'campus_admin';
 
-    if (!isMainCoordinator) {
+    if (!canAssignLeader) {
       return res.status(403).json({
         success: false,
-        message: 'Access denied. Only the Main Coordinator can assign representatives.'
+        message: 'Access denied. Only Coordinators or Campus Admins can assign representatives.'
       });
     }
 
@@ -1648,6 +1704,13 @@ router.patch('/:id/assign-leader', protect, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Club not found'
+      });
+    }
+
+    if (req.user.role === 'campus_admin' && !isCampusMatch(club.campus, req.user.managedCampus)) {
+      return res.status(403).json({
+        success: false,
+        message: `Access denied. You can only assign representatives for clubs in ${req.user.managedCampus || 'your assigned campus'}.`
       });
     }
 
@@ -2274,8 +2337,8 @@ router.patch('/:id/events/:eventId/submit', protect, clubLeader, async (req, res
 router.patch('/:id/events/:eventId/review', protect, async (req, res) => {
   let session = null;
   try {
-    // Only admins or coordinators can review
-    if (!req.user.isAdmin && !req.user.roles?.includes('coordinator')) {
+    // Only admins, coordinators, or campus admins (checked against club campus below) can review
+    if (!isGlobalClubOversight(req.user) && !isCampusAdmin(req.user) && !req.user.roles?.includes('coordinator')) {
       return res.status(403).json({ success: false, message: 'Not authorized to review events' });
     }
 
@@ -2654,20 +2717,14 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
 // @access  Private (Coordinator OR Club Representative of this specific club)
 router.post('/:id/toggle-certificates', protect, async (req, res) => {
   try {
-    // Global coordinator / admin check
-    const isCoordinator = req.user.isAdmin === true || ['clubs_coordinator', 'clubAdmin', 'club_admin', 'admin', 'system_admin'].includes(req.user.role);
-
-    // Fetch club to verify leadership assignment
+    // Fetch club to verify leadership / campus admin authorization
     const club = await Club.findById(req.params.id);
     if (!club) {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
 
-    const isClubPresident = club.leadership && club.leadership.president &&
-      String(club.leadership.president) === String(req.user._id);
-
-    if (!isCoordinator && !isClubPresident) {
-      return res.status(403).json({ success: false, message: 'Access denied. Only the Club Representative or Coordinator can toggle certificates.' });
+    if (!checkIsClubAuthorized(club, req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied. Only authorized leaders, coordinators, or campus admins can toggle certificates.' });
     }
 
     club.certificateDownloadEnabled = club.certificateDownloadEnabled === false ? true : false;

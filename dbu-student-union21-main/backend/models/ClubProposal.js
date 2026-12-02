@@ -64,6 +64,18 @@ const clubProposalSchema = new mongoose.Schema(
         trim: true,
         default: 'Academic'
       },
+      campus: {
+        type: String,
+        enum: [
+          'Main Campus',
+          'Mehal Meda',
+          'Mehal Meda Campus',
+          'Asrat Woldeyes Tena Campus',
+          'Asrat Woldeyes Health Science Campus'
+        ],
+        default: 'Main Campus',
+        trim: true
+      },
       shortDescription: {
         type: String,
         required: [true, 'Short description is required'],

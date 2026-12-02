@@ -73,10 +73,21 @@ const userSchema = new mongoose.Schema(
 				"club_leader",
 				"academic_affairs",
 				"system_admin",
+				"campus_admin",
 				"asmerach_committee",
 				"electoral_admin"
 			],
 			default: "student",
+		},
+		managedCampus: {
+			type: String,
+			enum: [
+				"Main Campus",
+				"Asrat Woldeyes Health Science Campus",
+				"Mehal Meda Campus",
+				null
+			],
+			default: null,
 		},
 		clubId: {
 			type: mongoose.Schema.Types.ObjectId,

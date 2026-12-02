@@ -4,7 +4,14 @@ const path = require('path');
 const fs = require('fs');
 const ActivityReport = require('../models/ActivityReport');
 const Club = require('../models/Club');
-const { protect, adminOnly, clubLeader } = require('../middleware/auth');
+const {
+  protect,
+  adminOnly,
+  clubLeader,
+  isCampusAdmin,
+  isCampusMatch,
+  buildCampusFilterQuery
+} = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -54,8 +61,14 @@ const upload = multer({
 
 const REPORT_ADMIN_ROLES = ['admin', 'system_admin', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary'];
 
-const isReportOfficial = (user) =>
-  Boolean(user && (user.isAdmin === true || REPORT_ADMIN_ROLES.includes(user.role)));
+const isReportOfficial = (user, club = null) => {
+  if (!user) return false;
+  if (user.role === 'campus_admin' && user.isAdmin !== true) {
+    if (!club) return false;
+    return isCampusMatch(club.campus, user.managedCampus);
+  }
+  return Boolean(user.isAdmin === true || REPORT_ADMIN_ROLES.includes(user.role));
+};
 
 const isClubReportLeader = (club, user) => {
   if (!user || !club?.leadership) return false;
@@ -89,13 +102,10 @@ router.get('/download/:filename', protect, async (req, res) => {
 
     if (!['PUBLISHED', 'APPROVED'].includes(report.status)) {
       const requesterId = String(req.user._id || req.user.id || '');
-      const isOfficial = isReportOfficial(req.user);
+      const club = report.club ? await Club.findById(report.club).select('leadership campus') : null;
+      const isOfficial = isReportOfficial(req.user, club);
       const isSubmitter = report.submittedBy && String(report.submittedBy) === requesterId;
-      let isLeader = false;
-      if (!isOfficial && !isSubmitter && report.club) {
-        const club = await Club.findById(report.club).select('leadership');
-        isLeader = isClubReportLeader(club, req.user);
-      }
+      const isLeader = !isOfficial && !isSubmitter && club ? isClubReportLeader(club, req.user) : false;
       if (!isOfficial && !isSubmitter && !isLeader) {
         return res.status(403).json({ success: false, message: 'Access denied to unpublished report attachment.' });
       }
@@ -153,7 +163,7 @@ router.post('/club/:clubId', protect, upload.single('file'), async (req, res) =>
 
     const cleanupTempUpload = () => {
       if (req.file?.path && fs.existsSync(req.file.path)) {
-        try { fs.unlinkSync(req.file.path); } catch (_) {}
+        try { fs.unlinkSync(req.file.path); } catch (_) { }
       }
     };
 
@@ -259,7 +269,7 @@ router.get('/club/:clubId/pending-manager', protect, async (req, res) => {
     const club = await Club.findById(req.params.clubId);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
 
-    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user, club);
     if (!isLeader) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const reports = await ActivityReport.find({ club: req.params.clubId, status: 'PENDING_MANAGER' })
@@ -283,8 +293,8 @@ router.get('/club/:clubId', protect, async (req, res) => {
     const club = await Club.findById(req.params.clubId);
     if (!club) return res.status(404).json({ success: false, message: 'Club not found' });
 
-    // Check if user is leader or admin/coordinator
-    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
+    // Check if user is leader or admin/coordinator/campus_admin
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user, club);
 
     let query = { club: req.params.clubId };
 
@@ -317,19 +327,29 @@ router.get('/club/:clubId', protect, async (req, res) => {
   }
 });
 
-// @desc    Get all reports (Main Coordinator / Admin)
+// @desc    Get all reports (Main Coordinator / Admin / Campus Admin scoped to managedCampus)
 // @route   GET /api/reports/pending
-// @access  Private/Coordinator
+// @access  Private/Coordinator or Campus Admin
 router.get('/pending', protect, async (req, res) => {
   try {
-    // Only admins or clubs coordinators
-    if (!req.user.isAdmin && req.user.role !== 'clubs_coordinator' && req.user.role !== 'admin') {
+    const canViewGlobalReports =
+      req.user.isAdmin === true ||
+      ['admin', 'system_admin', 'clubs_coordinator'].includes(req.user.role);
+    const campusAdminScoped = isCampusAdmin(req.user);
+
+    if (!canViewGlobalReports && !campusAdminScoped) {
       return res.status(403).json({ success: false, message: 'Not authorized to view reports' });
     }
 
-    const reports = await ActivityReport.find({})
+    let reportQuery = {};
+    if (!canViewGlobalReports && campusAdminScoped) {
+      const campusClubs = await Club.find(buildCampusFilterQuery(req.user.managedCampus)).select('_id');
+      reportQuery = { club: { $in: campusClubs.map((c) => c._id) } };
+    }
+
+    const reports = await ActivityReport.find(reportQuery)
       .select('-fileData')
-      .populate('club', 'name category image')
+      .populate('club', 'name category campus image')
       .populate('submittedBy', 'name email profileImage')
       .sort({ createdAt: -1 });
 
@@ -355,7 +375,7 @@ router.patch('/:id/review', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = isReportOfficial(req.user);
+    const isCoordinator = isReportOfficial(req.user, club);
     const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
@@ -394,7 +414,7 @@ router.put('/:id/approve', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = isReportOfficial(req.user);
+    const isCoordinator = isReportOfficial(req.user, club);
     const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
@@ -431,7 +451,7 @@ router.put('/:id/return', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = isReportOfficial(req.user);
+    const isCoordinator = isReportOfficial(req.user, club);
     const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {
@@ -462,12 +482,24 @@ router.put('/:id/return', protect, async (req, res) => {
 // @access  Private/Coordinator
 router.get('/inbox', protect, async (req, res) => {
   try {
-    if (!req.user.isAdmin && req.user.role !== 'clubs_coordinator' && req.user.role !== 'admin') {
+    const canViewGlobalReports =
+      req.user.isAdmin === true ||
+      ['admin', 'system_admin', 'clubs_coordinator'].includes(req.user.role);
+    const campusAdminScoped = isCampusAdmin(req.user);
+
+    if (!canViewGlobalReports && !campusAdminScoped) {
       return res.status(403).json({ success: false, message: 'Not authorized for inbox' });
     }
-    const reports = await ActivityReport.find()
+
+    let reportQuery = {};
+    if (!canViewGlobalReports && campusAdminScoped) {
+      const campusClubs = await Club.find(buildCampusFilterQuery(req.user.managedCampus)).select('_id');
+      reportQuery = { club: { $in: campusClubs.map((c) => c._id) } };
+    }
+
+    const reports = await ActivityReport.find(reportQuery)
       .select('-fileData')
-      .populate('club', 'name')
+      .populate('club', 'name campus')
       .populate('submittedBy', 'name')
       .sort({ createdAt: -1 });
 
@@ -487,7 +519,7 @@ router.patch('/:id', protect, upload.single('file'), async (req, res) => {
     if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
 
     const club = report.club;
-    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user, club);
 
     if (!isLeader) {
       return res.status(403).json({ success: false, message: 'Only club leaders can edit this report' });
@@ -560,7 +592,7 @@ router.patch('/:id/submit', protect, async (req, res) => {
     if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
 
     const club = report.club;
-    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user);
+    const isLeader = isClubReportLeader(club, req.user) || isReportOfficial(req.user, club);
 
     if (!isLeader) {
       return res.status(403).json({ success: false, message: 'Only club leaders can submit this report' });
@@ -591,7 +623,7 @@ router.delete('/:id', protect, async (req, res) => {
     }
 
     const club = report.club;
-    const isCoordinator = isReportOfficial(req.user);
+    const isCoordinator = isReportOfficial(req.user, club);
     const isLeader = isClubReportLeader(club, req.user);
 
     if (!isCoordinator && !isLeader) {

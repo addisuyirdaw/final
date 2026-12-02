@@ -359,6 +359,7 @@ export function Dashboard() {
 			'admin',
 			'system_admin',
 			'clubs_coordinator',
+			'campus_admin',
 			'academic_affairs',
 			'council_president',
 			'council_secretary',

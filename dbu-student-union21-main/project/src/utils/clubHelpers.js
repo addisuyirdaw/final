@@ -17,11 +17,58 @@ export const CLUB_CATEGORIES = [
   "Other",
 ];
 
+export const MANAGED_CAMPUSES = [
+  "Main Campus",
+  "Asrat Woldeyes Health Science Campus",
+  "Mehal Meda Campus",
+];
+
 export const CLUB_CAMPUSES = [
   "Main Campus",
-  "Mehal Meda",
-  "Asrat Woldeyes Tena Campus",
+  "Mehal Meda Campus",
+  "Asrat Woldeyes Health Science Campus",
 ];
+
+const ALL_RECOGNIZED_CAMPUSES = [
+  "Main Campus",
+  "Mehal Meda",
+  "Mehal Meda Campus",
+  "Asrat Woldeyes Tena Campus",
+  "Asrat Woldeyes Health Science Campus",
+];
+
+export function normalizeCampusName(campus) {
+  if (!campus || typeof campus !== "string") return "";
+  const lower = campus.trim().toLowerCase();
+  if (!lower) return "";
+  if (lower === "main campus" || lower === "main") return "Main Campus";
+  if (lower === "mehal meda" || lower === "mehal meda campus") {
+    return "Mehal Meda Campus";
+  }
+  if (
+    lower === "asrat woldeyes tena campus" ||
+    lower === "asrat woldeyes health science campus"
+  ) {
+    return "Asrat Woldeyes Health Science Campus";
+  }
+  return campus.trim();
+}
+
+export function campusesMatch(campusA, campusB) {
+  const a = normalizeCampusName(campusA || "Main Campus");
+  const b = normalizeCampusName(campusB || "");
+  if (!a || !b) return false;
+  return a === b;
+}
+
+export function isCampusAdminUser(user) {
+  return Boolean(
+    user &&
+      user.role === "campus_admin" &&
+      user.isAdmin !== true &&
+      normalizeCampusName(user.managedCampus)
+  );
+}
 
 const DEFAULT_CUSTOM_LOGOS = {
   "Book Club": bookingLogo,
@@ -88,8 +135,8 @@ export function getClubLogoUrl(club) {
 }
 
 export function getClubCampus(club) {
-  if (club?.campus && CLUB_CAMPUSES.includes(club.campus)) {
-    return club.campus;
+  if (club?.campus && ALL_RECOGNIZED_CAMPUSES.includes(club.campus)) {
+    return normalizeCampusName(club.campus);
   }
   return "Main Campus";
 }
@@ -132,8 +179,15 @@ export function isClubOpenForApplications(club) {
 export function isAuthorizedClubManager(club, user) {
   if (!user || !club) return false;
   const elevatedRoles = ["admin", "system_admin", "clubs_coordinator", "council_president"];
-  if (user.isAdmin === true || elevatedRoles.includes(user.role)) {
+  if (
+    user.role !== "campus_admin" &&
+    (user.isAdmin === true || elevatedRoles.includes(user.role))
+  ) {
     return true;
+  }
+
+  if (isCampusAdminUser(user)) {
+    return campusesMatch(getClubCampus(club), user.managedCampus);
   }
 
   const userId = String(user._id || user.id || "");

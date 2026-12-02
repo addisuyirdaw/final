@@ -4,6 +4,8 @@ import { ClubCard } from "./ClubCard";
 import {
   CLUB_CATEGORIES,
   CLUB_CAMPUSES,
+  campusesMatch,
+  isCampusAdminUser,
   getClubCampus,
   getVerifiedMemberCount,
   getUserMembershipStatus,
@@ -50,7 +52,7 @@ export function ClubDirectory({
       const matchesCampus =
         !selectedCampus ||
         selectedCampus === "All Campuses" ||
-        campus.toLowerCase() === selectedCampus.toLowerCase();
+        campusesMatch(campus, selectedCampus);
 
       const matchesSearch =
         !query ||
@@ -124,9 +126,14 @@ export function ClubDirectory({
       {/* Institutional Admin Toolbar - Hidden from ordinary students & club reps */}
       {showAdminControls && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
             <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
             <span>Coordinator Administration</span>
+            {isCampusAdminUser(user) && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-800 border border-sky-200">
+                {user.managedCampus}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {onOpenCreateClub && (

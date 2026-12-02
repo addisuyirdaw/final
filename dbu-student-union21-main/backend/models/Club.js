@@ -117,7 +117,13 @@ const clubSchema = new mongoose.Schema({
   },
   campus: {
     type: String,
-    enum: ['Main Campus', 'Mehal Meda', 'Asrat Woldeyes Tena Campus'],
+    enum: [
+      'Main Campus',
+      'Mehal Meda',
+      'Mehal Meda Campus',
+      'Asrat Woldeyes Tena Campus',
+      'Asrat Woldeyes Health Science Campus'
+    ],
     default: 'Main Campus',
     trim: true
   },

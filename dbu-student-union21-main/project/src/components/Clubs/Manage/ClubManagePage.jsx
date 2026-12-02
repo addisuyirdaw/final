@@ -203,7 +203,7 @@ export function ClubManagePage() {
         return <ManageRenewalSection club={club} currentUser={user} />;
       case "overview":
       default:
-        return <ManageOverviewSection club={club} onClubUpdated={loadClub} />;
+        return <ManageOverviewSection club={club} currentUser={user} onClubUpdated={loadClub} />;
     }
   };
 

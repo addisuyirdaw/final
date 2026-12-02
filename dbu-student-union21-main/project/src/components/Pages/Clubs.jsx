@@ -21,7 +21,11 @@ import { ProposalSuccessModal } from "../ClubProposals/ProposalSuccessModal";
 import { ProposalStatusLookupModal } from "../ClubProposals/ProposalStatusLookupModal";
 import { AdminClubProposalsModal } from "../ClubProposals/AdminClubProposalsModal";
 import { ClubDirectory } from "../Clubs/ClubDirectory";
-import { CLUB_CAMPUSES, isAuthorizedClubManager } from "../../utils/clubHelpers";
+import {
+  CLUB_CAMPUSES,
+  isAuthorizedClubManager,
+  isCampusAdminUser
+} from "../../utils/clubHelpers";
 
 const DEFAULT_LOGOS = {
   "Book Club": bookingLogo,
@@ -1977,12 +1981,15 @@ export function Clubs() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const isAcademicAdmin = user?.role === 'academic_affairs';
-  const isCoordinator = user?.role === 'clubs_coordinator' || user?.role === 'admin';
+  const isCampusAdmin = isCampusAdminUser(user);
+  const isCoordinator = user?.role === 'clubs_coordinator' || user?.role === 'admin' || isCampusAdmin;
   const loginMatch = user?.isAdmin === true || user?.role === 'admin' || user?.role === 'system_admin' || user?.username === 'dbu10101020';
   // isLeader is derived from the currently open club details — safe to use in render
   const { markAsSeen } = useNotifications();
   const [selectedCategory, setSelectedCategory] = useState("All");
-  const [selectedCampus, setSelectedCampus] = useState("All Campuses");
+  const [selectedCampus, setSelectedCampus] = useState(() =>
+    isCampusAdminUser(user) ? user.managedCampus : "All Campuses"
+  );
   const [sortBy, setSortBy] = useState("name");
   const [searchTerm, setSearchTerm] = useState("");
   const [clubs, setClubs] = useState([]);
@@ -2020,6 +2027,13 @@ export function Clubs() {
       localStorage.removeItem("dbu_applied_club_ids");
     } catch (_) {}
   }, []);
+
+  useEffect(() => {
+    if (isCampusAdmin && user?.managedCampus) {
+      setSelectedCampus(user.managedCampus);
+      setNewClub((prev) => ({ ...prev, campus: user.managedCampus }));
+    }
+  }, [isCampusAdmin, user?.managedCampus]);
 
   // ── Club Proposals Feature State ──
   const [showNewProposalModal, setShowNewProposalModal] = useState(false);
@@ -4173,7 +4187,7 @@ export function Clubs() {
   const handleCreateClub = async (e) => {
     e.preventDefault();
 
-    if (!user?.isAdmin && user?.role !== 'president' && !isEditing) {
+    if (!user?.isAdmin && !isCampusAdmin && user?.role !== 'president' && !isEditing) {
       toast.error("You do not have permission to create clubs");
       return;
     }
@@ -4188,7 +4202,7 @@ export function Clubs() {
         name: newClub.name.trim(),
         description: newClub.description.trim(),
         category: newClub.category,
-        campus: newClub.campus || "Main Campus",
+        campus: isCampusAdmin ? user.managedCampus : (newClub.campus || "Main Campus"),
         founded: new Date().getFullYear().toString(),
         image: newClub.imagePreview || "",
         contactEmail: newClub.contactEmail.trim(),
@@ -4451,7 +4465,7 @@ export function Clubs() {
 
       <div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
         {/* Admin Create / Edit Club Form (Collapsible, hidden from ordinary students) */}
-        {((user?.isAdmin && !isAcademicAdmin) || isEditing) && showNewClubForm && (
+        {((user?.isAdmin && !isAcademicAdmin) || isCampusAdmin || isEditing) && showNewClubForm && (
           <div className="mb-8 bg-white rounded-xl p-6 border border-slate-200 shadow-xs">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-gray-900">
@@ -4512,17 +4526,23 @@ export function Clubs() {
                       Campus
                     </label>
                     <select
-                      value={newClub.campus || "Main Campus"}
+                      value={isCampusAdmin ? user.managedCampus : (newClub.campus || "Main Campus")}
+                      disabled={isCampusAdmin}
                       onChange={(e) =>
                         setNewClub({ ...newClub, campus: e.target.value })
                       }
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-600">
                       {CLUB_CAMPUSES.map((campusName) => (
                         <option key={campusName} value={campusName}>
                           {campusName}
                         </option>
                       ))}
                     </select>
+                    {isCampusAdmin && (
+                      <p className="text-xs text-slate-500 mt-1">
+                        Scoped to {user.managedCampus}
+                      </p>
+                    )}
                   </div>
                 </div>
 
