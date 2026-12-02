@@ -1,7 +1,14 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const User = require('../models/User');
-const { protect, adminOnly } = require('../middleware/auth');
+const {
+  protect,
+  adminOnly,
+  superAdminOnly,
+  isSuperAdmin,
+  MANAGED_CAMPUSES,
+  normalizeCampus
+} = require('../middleware/auth');
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
@@ -14,7 +21,26 @@ const router = express.Router();
 // @access  Private/Admin
 router.post('/', protect, adminOnly, async (req, res) => {
   try {
-    const { name, nameAm, username, email, password, role, department, year, isAdmin, phoneNumber } = req.body;
+    const { name, nameAm, username, email, password, role, managedCampus, department, year, isAdmin, phoneNumber } = req.body;
+
+    if (role === 'campus_admin' && !isSuperAdmin(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Only Super Admin can create Campus Admin accounts.'
+      });
+    }
+
+    let resolvedManagedCampus = null;
+    if (role === 'campus_admin') {
+      const normalized = normalizeCampus(managedCampus);
+      if (!normalized || !MANAGED_CAMPUSES.includes(normalized)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid managedCampus. Must be one of: ${MANAGED_CAMPUSES.join(', ')}`
+        });
+      }
+      resolvedManagedCampus = normalized;
+    }
 
     // Check if user exists
     const userExists = await User.findOne({
@@ -35,10 +61,11 @@ router.post('/', protect, adminOnly, async (req, res) => {
       email,
       password, // Will be hashed by pre-save hook
       role: role || 'student',
+      managedCampus: resolvedManagedCampus,
       department,
       year,
       nameAm,
-      isAdmin: isAdmin || false,
+      isAdmin: role === 'campus_admin' ? false : (isAdmin || false),
       phoneNumber,
       isActive: true, // Default to active when created by admin
       studentId: username // Usually same as username for students
@@ -53,6 +80,7 @@ router.post('/', protect, adminOnly, async (req, res) => {
         username: user.username,
         email: user.email,
         role: user.role,
+        managedCampus: user.managedCampus || null,
         department: user.department,
         year: user.year,
         isAdmin: user.isAdmin
@@ -304,9 +332,9 @@ router.put('/update-password', protect, async (req, res) => {
 // @access  Private/Admin
 router.put('/:id', protect, adminOnly, async (req, res) => {
   try {
-    const { name, nameAm, email, role, department, year, isActive, isAdmin, phoneNumber, address } = req.body;
+    const { name, nameAm, email, role, managedCampus, department, year, isActive, isAdmin, phoneNumber, address } = req.body;
 
-    const user = await User.findById(req.params.id);
+    const user = await User.findById(req.params.id).lean();
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -316,7 +344,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     // Check if email is being changed and if it already exists
     if (email && email !== user.email) {
-      const existingUser = await User.findOne({ email });
+      const existingUser = await User.findOne({ email, _id: { $ne: req.params.id } });
       if (existingUser) {
         return res.status(400).json({
           success: false,
@@ -325,36 +353,65 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       }
     }
 
-    // Update fields
-    if (name) user.name = name;
-    if (email) user.email = email;
-    if (role) user.role = role;
-    if (department) user.department = department;
-    if (year) user.year = year;
-    if (phoneNumber) user.phoneNumber = phoneNumber;
-    if (address) user.address = address;
-    if (typeof isActive === 'boolean') user.isActive = isActive;
-    if (typeof isAdmin === 'boolean') user.isAdmin = isAdmin;
-    if (nameAm !== undefined) user.nameAm = nameAm;
+    const updateFields = {};
+    if (name) updateFields.name = name;
+    if (email) updateFields.email = email;
+    if (role) updateFields.role = role;
+    if (department) updateFields.department = department;
+    if (year) updateFields.year = year;
+    if (phoneNumber) updateFields.phoneNumber = phoneNumber;
+    if (address) updateFields.address = address;
+    if (typeof isActive === 'boolean') updateFields.isActive = isActive;
+    if (typeof isAdmin === 'boolean') updateFields.isAdmin = isAdmin;
+    if (nameAm !== undefined) updateFields.nameAm = nameAm;
 
-    await user.save();
+    const targetRole = role || user.role;
+    if (role === 'campus_admin' || managedCampus !== undefined || user.role === 'campus_admin') {
+      if (!isSuperAdmin(req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. Only Super Admin can manage Campus Admin assignments.'
+        });
+      }
+      if (targetRole === 'campus_admin') {
+        const normalized = normalizeCampus(managedCampus !== undefined ? managedCampus : user.managedCampus);
+        if (!normalized || !MANAGED_CAMPUSES.includes(normalized)) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid managedCampus. Must be one of: ${MANAGED_CAMPUSES.join(', ')}`
+          });
+        }
+        updateFields.managedCampus = normalized;
+        updateFields.isAdmin = false;
+      } else if (role) {
+        updateFields.managedCampus = null;
+      }
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: updateFields },
+      { new: true, runValidators: false }
+    ).select('-password');
 
     return res.json({
       success: true,
       message: 'User updated successfully',
       user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        year: user.year,
-        phoneNumber: user.phoneNumber,
-        address: user.address,
-        isActive: user.isActive,
-        isAdmin: user.isAdmin,
-        username: user.username,
-        studentId: user.studentId
+        id: updatedUser._id,
+        _id: updatedUser._id,
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        managedCampus: updatedUser.managedCampus || null,
+        department: updatedUser.department,
+        year: updatedUser.year,
+        phoneNumber: updatedUser.phoneNumber,
+        address: updatedUser.address,
+        isActive: updatedUser.isActive,
+        isAdmin: updatedUser.isAdmin,
+        username: updatedUser.username,
+        studentId: updatedUser.studentId
       }
     });
   } catch (error) {
@@ -362,6 +419,73 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Server error updating user'
+    });
+  }
+});
+
+// @desc    Assign or revoke Campus Admin role and managedCampus (Super Admin only)
+// @route   PATCH /api/users/:id/campus-admin
+// @access  Private/Super Admin
+router.patch('/:id/campus-admin', protect, superAdminOnly, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid user ID format'
+      });
+    }
+
+    const { assign = true, managedCampus, fallbackRole = 'student' } = req.body;
+    const updateFields = {};
+
+    if (assign === false) {
+      const safeFallback =
+        ['student', 'club_leader', 'clubs_coordinator'].includes(fallbackRole)
+          ? fallbackRole
+          : 'student';
+      updateFields.role = safeFallback;
+      updateFields.managedCampus = null;
+      updateFields.isAdmin = false;
+    } else {
+      const normalized = normalizeCampus(managedCampus);
+      if (!normalized || !MANAGED_CAMPUSES.includes(normalized)) {
+        return res.status(400).json({
+          success: false,
+          message: `managedCampus must be one of: ${MANAGED_CAMPUSES.join(', ')}`
+        });
+      }
+      updateFields.role = 'campus_admin';
+      updateFields.managedCampus = normalized;
+      updateFields.isAdmin = false;
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      id,
+      { $set: updateFields },
+      { new: true, runValidators: false }
+    ).select('-password');
+
+    if (!updatedUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    return res.json({
+      success: true,
+      message:
+        assign === false
+          ? `Revoked Campus Admin privileges for ${updatedUser.name}`
+          : `Assigned ${updatedUser.name} as Campus Admin for ${updatedUser.managedCampus}`,
+      user: updatedUser
+    });
+  } catch (error) {
+    console.error('Assign campus-admin error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error updating Campus Admin role'
     });
   }
 });

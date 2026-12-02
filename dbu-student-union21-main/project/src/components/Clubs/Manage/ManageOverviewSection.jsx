@@ -3,10 +3,11 @@ import React, { useState, useEffect } from "react";
 import { Save, ShieldCheck, Zap, Users, MapPin, Calendar } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
-import { CLUB_CATEGORIES, CLUB_CAMPUSES, getClubCampus } from "../../../utils/clubHelpers";
+import { CLUB_CATEGORIES, CLUB_CAMPUSES, getClubCampus, isCampusAdminUser } from "../../../utils/clubHelpers";
 
-export function ManageOverviewSection({ club, onClubUpdated }) {
+export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
   const clubId = club?._id || club?.id;
+  const isCampusScopedAdmin = isCampusAdminUser(currentUser);
 
   const [formData, setFormData] = useState({
     name: club?.name || "",
@@ -220,8 +221,9 @@ export function ManageOverviewSection({ club, onClubUpdated }) {
             </label>
             <select
               value={formData.campus}
+              disabled={isCampusScopedAdmin}
               onChange={(e) => setFormData((p) => ({ ...p, campus: e.target.value }))}
-              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500 disabled:bg-slate-100 disabled:text-slate-600"
             >
               {CLUB_CAMPUSES.map((campus) => (
                 <option key={campus} value={campus}>

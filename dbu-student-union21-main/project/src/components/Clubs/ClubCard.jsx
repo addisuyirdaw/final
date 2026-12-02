@@ -18,7 +18,9 @@ export function ClubCard({ club, user }) {
   const monogramClasses = getCategoryMonogramClass(club?.category);
   const campus = getClubCampus(club);
   const memberCount = getVerifiedMemberCount(club);
-  const isInstitutionalAdmin = Boolean(user?.isAdmin === true);
+  const isInstitutionalAdmin = Boolean(
+    user?.isAdmin === true || user?.role === "campus_admin"
+  );
   const membershipStatus = isInstitutionalAdmin ? null : getUserMembershipStatus(club, user);
   const isOpen = isClubOpenForApplications(club);
 

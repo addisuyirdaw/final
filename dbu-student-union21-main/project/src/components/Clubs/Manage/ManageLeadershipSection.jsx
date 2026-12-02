@@ -4,6 +4,7 @@ import { Shield, Plus, BookOpen, CheckCircle2, Send, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
 import { ConfirmActionModal } from "./ConfirmActionModal";
+import { isCampusAdminUser, campusesMatch, getClubCampus } from "../../../utils/clubHelpers";
 
 const ROLE_SLOTS = [
   {
@@ -41,7 +42,12 @@ const EMPTY_HANDOVER = {
 export function ManageLeadershipSection({ club, currentUser, onClubUpdated }) {
   const clubId = club?._id || club?.id;
   const isMainCoordinator = Boolean(
-    currentUser?.role === "admin" || currentUser?.role === "clubs_coordinator"
+    currentUser?.role === "admin" ||
+      currentUser?.role === "system_admin" ||
+      currentUser?.role === "clubs_coordinator" ||
+      currentUser?.isAdmin === true ||
+      (isCampusAdminUser(currentUser) &&
+        campusesMatch(getClubCampus(club), currentUser?.managedCampus))
   );
 
   const [editingSlotKey, setEditingSlotKey] = useState(null);

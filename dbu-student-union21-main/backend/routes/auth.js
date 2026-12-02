@@ -267,6 +267,7 @@ router.post("/login", validateUserLogin, async (req, res) => {
 				department: user.department,
 				year: user.year,
 				role: user.role || 'student',
+				managedCampus: user.managedCampus || null,
 				isAdmin: user.isAdmin,
 				clubId: user.clubId,
 				profileImage: user.profileImage,
@@ -384,6 +385,7 @@ router.post("/admin-login", async (req, res) => {
 				username: admin.username,
 				email: admin.email,
 				role: admin.role,
+				managedCampus: admin.managedCampus || null,
 				isAdmin: admin.isAdmin,
 				clubId: admin.clubId,
 				profileImage: admin.profileImage
@@ -484,6 +486,7 @@ router.put("/profile", protect, (req, res, next) => {
 					phoneNumber: user.phoneNumber,
 					address: user.address,
 					role: user.role,
+					managedCampus: user.managedCampus || null,
 					isAdmin: user.isAdmin,
 					profileImage: user.profileImage,
 				},

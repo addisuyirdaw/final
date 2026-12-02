@@ -58,6 +58,7 @@ export function Sidebar({
           "admin",
           "system_admin",
           "clubs_coordinator",
+          "campus_admin",
           "academic_affairs",
           "council_president",
           "council_secretary",
@@ -218,6 +219,8 @@ export function Sidebar({
   const userName = user?.name || "Student";
   const userRole = user?.isAdmin
     ? "Admin"
+    : user?.role === "campus_admin" && user?.managedCampus
+    ? `Campus Admin · ${user.managedCampus}`
     : user?.role
     ? user.role.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
     : "Student";

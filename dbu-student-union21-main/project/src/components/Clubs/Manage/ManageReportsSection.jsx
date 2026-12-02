@@ -14,6 +14,7 @@ import {
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
 import { ConfirmActionModal } from "./ConfirmActionModal";
+import { isCampusAdminUser, campusesMatch, getClubCampus } from "../../../utils/clubHelpers";
 
 const EMPTY_REPORT = {
   title: "",
@@ -26,7 +27,13 @@ const EMPTY_REPORT = {
 
 export function ManageReportsSection({ club, currentUser }) {
   const clubId = club?._id || club?.id;
-  const isInstitutionalAdmin = Boolean(currentUser?.isAdmin === true);
+  const isCampusScopedAdmin = Boolean(
+    isCampusAdminUser(currentUser) &&
+      campusesMatch(getClubCampus(club), currentUser?.managedCampus)
+  );
+  const isInstitutionalAdmin = Boolean(
+    currentUser?.isAdmin === true || isCampusScopedAdmin
+  );
   const isCoordinatorOrAdmin = Boolean(
     isInstitutionalAdmin ||
       ["admin", "system_admin", "clubs_coordinator"].includes(currentUser?.role)

@@ -4,7 +4,19 @@ const crypto = require('crypto');
 const ClubProposal = require('../models/ClubProposal');
 const Club = require('../models/Club');
 const User = require('../models/User');
-const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
+const {
+  protect,
+  clubAdminOnly,
+  optionalAuth,
+  isCampusAdmin,
+  isCampusMatch,
+  buildCampusFilterQuery
+} = require('../middleware/auth');
+
+const checkProposalCampusAccess = (proposal, user) => {
+  if (!isCampusAdmin(user)) return true;
+  return isCampusMatch(proposal?.proposedClub?.campus || 'Main Campus', user.managedCampus);
+};
 
 /**
  * Generate a unique, human-readable proposal reference ID
@@ -64,6 +76,7 @@ router.post('/', optionalAuth, async (req, res) => {
 
     const clubName = (proposedClub.name || '').trim();
     const category = (proposedClub.category || 'Academic').trim();
+    const campus = (proposedClub.campus || 'Main Campus').trim();
     const shortDescription = (proposedClub.shortDescription || '').trim();
     const rationale = (proposedClub.rationale || '').trim();
     const objectives = (proposedClub.objectives || '').trim();
@@ -149,6 +162,7 @@ router.post('/', optionalAuth, async (req, res) => {
       proposedClub: {
         name: clubName,
         category,
+        campus,
         shortDescription,
         rationale,
         objectives,
@@ -237,31 +251,42 @@ router.get('/status/:referenceId', async (req, res) => {
 
 // @desc    Get all club proposals with search & filter
 // @route   GET /api/club-proposals
-// @access  Private / Admin & Coordinators
-router.get('/', protect, adminOnly, async (req, res) => {
+// @access  Private / Admin, Coordinators & Campus Admins
+router.get('/', protect, clubAdminOnly, async (req, res) => {
   try {
     const { status, category, search, page = 1, limit = 50 } = req.query;
 
-    const query = {};
+    const campusFilter = isCampusAdmin(req.user)
+      ? buildCampusFilterQuery(req.user.managedCampus, 'proposedClub.campus')
+      : {};
+
+    const queryParts = [];
+    if (Object.keys(campusFilter).length > 0) {
+      queryParts.push(campusFilter);
+    }
 
     if (status && status !== 'All') {
-      query.status = status;
+      queryParts.push({ status });
     }
 
     if (category && category !== 'All') {
-      query['proposedClub.category'] = category;
+      queryParts.push({ 'proposedClub.category': category });
     }
 
     if (search && search.trim()) {
       const term = search.trim();
-      query.$or = [
-        { referenceId: new RegExp(term, 'i') },
-        { 'proposedClub.name': new RegExp(term, 'i') },
-        { 'proposer.fullName': new RegExp(term, 'i') },
-        { 'proposer.studentId': new RegExp(term, 'i') },
-        { 'proposer.department': new RegExp(term, 'i') }
-      ];
+      queryParts.push({
+        $or: [
+          { referenceId: new RegExp(term, 'i') },
+          { 'proposedClub.name': new RegExp(term, 'i') },
+          { 'proposer.fullName': new RegExp(term, 'i') },
+          { 'proposer.studentId': new RegExp(term, 'i') },
+          { 'proposer.department': new RegExp(term, 'i') }
+        ]
+      });
     }
+
+    const query = queryParts.length > 0 ? { $and: queryParts } : {};
 
     const skip = (Number(page) - 1) * Number(limit);
     const total = await ClubProposal.countDocuments(query);
@@ -271,16 +296,21 @@ router.get('/', protect, adminOnly, async (req, res) => {
       .limit(Number(limit))
       .populate('reviewedBy', 'name username role')
       .populate('clubCreatedBy', 'name username role')
-      .populate('createdClubId', 'name category image memberCount');
+      .populate('createdClubId', 'name category campus image memberCount');
 
-    // Counts by status for tabs/badges
+    // Counts by status for tabs/badges (scoped for campus_admin)
+    const countWithScope = (extra = {}) =>
+      ClubProposal.countDocuments(
+        Object.keys(campusFilter).length > 0 ? { $and: [campusFilter, extra] } : extra
+      );
+
     const counts = {
-      all: await ClubProposal.countDocuments(),
-      pending: await ClubProposal.countDocuments({ status: 'Pending Review' }),
-      underReview: await ClubProposal.countDocuments({ status: 'Under Review' }),
-      needsInfo: await ClubProposal.countDocuments({ status: 'Additional Information Requested' }),
-      approved: await ClubProposal.countDocuments({ status: 'Approved' }),
-      rejected: await ClubProposal.countDocuments({ status: 'Rejected' })
+      all: await countWithScope({}),
+      pending: await countWithScope({ status: 'Pending Review' }),
+      underReview: await countWithScope({ status: 'Under Review' }),
+      needsInfo: await countWithScope({ status: 'Additional Information Requested' }),
+      approved: await countWithScope({ status: 'Approved' }),
+      rejected: await countWithScope({ status: 'Rejected' })
     };
 
     return res.json({
@@ -302,16 +332,23 @@ router.get('/', protect, adminOnly, async (req, res) => {
 
 // @desc    Get single proposal details
 // @route   GET /api/club-proposals/:id
-// @access  Private / Admin & Coordinators
-router.get('/:id', protect, adminOnly, async (req, res) => {
+// @access  Private / Admin, Coordinators & Campus Admins
+router.get('/:id', protect, clubAdminOnly, async (req, res) => {
   try {
     const proposal = await ClubProposal.findById(req.params.id)
       .populate('reviewedBy', 'name username role email')
       .populate('clubCreatedBy', 'name username role email')
-      .populate('createdClubId', 'name category image memberCount');
+      .populate('createdClubId', 'name category campus image memberCount');
 
     if (!proposal) {
       return res.status(404).json({ success: false, message: 'Club proposal not found' });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: `Access denied. This proposal belongs to another campus.`
+      });
     }
 
     return res.json({ success: true, proposal });
@@ -323,8 +360,8 @@ router.get('/:id', protect, adminOnly, async (req, res) => {
 
 // @desc    Update proposal review status
 // @route   PATCH /api/club-proposals/:id/status
-// @access  Private / Admin & Coordinators
-router.patch('/:id/status', protect, adminOnly, async (req, res) => {
+// @access  Private / Admin, Coordinators & Campus Admins
+router.patch('/:id/status', protect, clubAdminOnly, async (req, res) => {
   try {
     const { status, rejectionReason, additionalInfoRequest, note } = req.body;
 
@@ -346,6 +383,13 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
     const proposal = await ClubProposal.findById(req.params.id);
     if (!proposal) {
       return res.status(404).json({ success: false, message: 'Club proposal not found' });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only review proposals for your assigned campus.'
+      });
     }
 
     // Business rule: Once a club is created from an approved proposal, the proposal status cannot be demoted
@@ -408,8 +452,8 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
 
 // @desc    Add administrative comment/note to proposal
 // @route   POST /api/club-proposals/:id/notes
-// @access  Private / Admin & Coordinators
-router.post('/:id/notes', protect, adminOnly, async (req, res) => {
+// @access  Private / Admin, Coordinators & Campus Admins
+router.post('/:id/notes', protect, clubAdminOnly, async (req, res) => {
   try {
     const { note } = req.body;
     if (!note || !note.trim()) {
@@ -419,6 +463,20 @@ router.post('/:id/notes', protect, adminOnly, async (req, res) => {
     const proposal = await ClubProposal.findById(req.params.id);
     if (!proposal) {
       return res.status(404).json({ success: false, message: 'Club proposal not found' });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only annotate proposals for your assigned campus.'
+      });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only review proposals for your assigned campus.'
+      });
     }
 
     proposal.adminNotes.push({
@@ -443,12 +501,34 @@ router.post('/:id/notes', protect, adminOnly, async (req, res) => {
 
 // @desc    Convert an Approved proposal into an official Club
 // @route   POST /api/club-proposals/:id/create-club
-// @access  Private / Admin & Coordinators ONLY
-router.post('/:id/create-club', protect, adminOnly, async (req, res) => {
+// @access  Private / Admin, Coordinators & Campus Admins
+router.post('/:id/create-club', protect, clubAdminOnly, async (req, res) => {
   try {
     const proposal = await ClubProposal.findById(req.params.id);
     if (!proposal) {
       return res.status(404).json({ success: false, message: 'Club proposal not found' });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only establish clubs from proposals in your assigned campus.'
+      });
+    }
+
+    const requestedCampus = (req.body.campus || proposal.proposedClub.campus || 'Main Campus').trim();
+    if (isCampusAdmin(req.user) && !isCampusMatch(requestedCampus, req.user.managedCampus)) {
+      return res.status(403).json({
+        success: false,
+        message: `Access denied. Target club campus must belong to ${req.user.managedCampus}.`
+      });
+    }
+
+    if (!checkProposalCampusAccess(proposal, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only review proposals for your assigned campus.'
+      });
     }
 
     // Critical Business Rules:
@@ -488,6 +568,7 @@ router.post('/:id/create-club', protect, adminOnly, async (req, res) => {
     const newClubData = {
       name: clubName,
       category,
+      campus: requestedCampus,
       description,
       founded: req.body.founded || new Date().getFullYear().toString(),
       image: req.body.image || '',

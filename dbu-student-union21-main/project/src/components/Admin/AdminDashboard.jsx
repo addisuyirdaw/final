@@ -42,6 +42,7 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
     email: "",
     password: "",
     role: "student",
+    managedCampus: "Main Campus",
     department: "",
     year: "1st Year",
     isAdmin: false,
@@ -58,9 +59,18 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
       return;
     }
 
+    if (formData.role === "campus_admin" && !formData.managedCampus) {
+      toast.error("Please select a campus for Campus Admin");
+      return;
+    }
+
     try {
       setLoading(true);
-      await apiService.createUser(formData);
+      await apiService.createUser({
+        ...formData,
+        managedCampus: formData.role === "campus_admin" ? formData.managedCampus : null,
+        isAdmin: formData.role === "campus_admin" ? false : formData.isAdmin
+      });
       toast.success("User created successfully!");
       onSuccess();
       onClose();
@@ -169,15 +179,32 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
                   setFormData({
                     ...formData,
                     role: newRole,
-                    isAdmin: newRole === 'admin' // Auto-set isAdmin if role is admin
+                    isAdmin: newRole === 'admin'
                   });
                 }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
                 <option value="student">Student</option>
+                <option value="campus_admin">Campus Admin</option>
+                <option value="clubs_coordinator">Clubs Coordinator</option>
                 <option value="admin">Admin</option>
               </select>
             </div>
+            {formData.role === "campus_admin" && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Assigned Campus *</label>
+                <select
+                  value={formData.managedCampus}
+                  onChange={(e) => setFormData({ ...formData, managedCampus: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  required
+                >
+                  <option value="Main Campus">Main Campus</option>
+                  <option value="Asrat Woldeyes Health Science Campus">Asrat Woldeyes Health Science Campus</option>
+                  <option value="Mehal Meda Campus">Mehal Meda Campus</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
               <input

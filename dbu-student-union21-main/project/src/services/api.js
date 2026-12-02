@@ -965,6 +965,13 @@ class ApiService {
     });
   }
 
+  async assignCampusAdmin(id, payload) {
+    return this.request(`/users/${id}/campus-admin`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  }
+
   async createUser(userData) {
     return this.request('/users', {
       method: 'POST',

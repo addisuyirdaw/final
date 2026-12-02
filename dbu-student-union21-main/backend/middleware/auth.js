@@ -65,6 +65,71 @@ const protect = async (req, res, next) => {
 	}
 };
 
+const MANAGED_CAMPUSES = [
+	"Main Campus",
+	"Asrat Woldeyes Health Science Campus",
+	"Mehal Meda Campus",
+];
+
+const CAMPUS_ALIAS_MAP = {
+	"Main Campus": ["Main Campus"],
+	"Asrat Woldeyes Health Science Campus": [
+		"Asrat Woldeyes Health Science Campus",
+		"Asrat Woldeyes Tena Campus",
+	],
+	"Mehal Meda Campus": ["Mehal Meda Campus", "Mehal Meda"],
+};
+
+const normalizeCampus = (campus) => {
+	if (!campus || typeof campus !== "string") return null;
+	const trimmed = campus.trim();
+	if (!trimmed) return null;
+	const lower = trimmed.toLowerCase();
+	if (lower === "main campus" || lower === "main") return "Main Campus";
+	if (
+		lower === "asrat woldeyes health science campus" ||
+		lower === "asrat woldeyes tena campus"
+	) {
+		return "Asrat Woldeyes Health Science Campus";
+	}
+	if (lower === "mehal meda campus" || lower === "mehal meda") {
+		return "Mehal Meda Campus";
+	}
+	return trimmed;
+};
+
+const getCampusAliases = (campus) => {
+	const canonical = normalizeCampus(campus);
+	if (!canonical) return [];
+	return CAMPUS_ALIAS_MAP[canonical] || [canonical];
+};
+
+const isCampusMatch = (targetCampus, managedCampus) => {
+	const normalizedManaged = normalizeCampus(managedCampus);
+	if (!normalizedManaged) return false;
+	const normalizedTarget = normalizeCampus(targetCampus || "Main Campus");
+	return normalizedTarget === normalizedManaged;
+};
+
+const buildCampusFilterQuery = (managedCampus, field = "campus") => {
+	const canonical = normalizeCampus(managedCampus);
+	if (!canonical) {
+		return { _id: { $exists: false } };
+	}
+	const aliases = getCampusAliases(canonical);
+	if (canonical === "Main Campus") {
+		return {
+			$or: [
+				{ [field]: { $in: aliases } },
+				{ [field]: { $exists: false } },
+				{ [field]: null },
+				{ [field]: "" },
+			],
+		};
+	}
+	return { [field]: { $in: aliases } };
+};
+
 const ELEVATED_ADMIN_ROLES = [
 	"admin",
 	"council_president",
@@ -81,6 +146,30 @@ const ELEVATED_CLUB_OVERSIGHT_ROLES = [
 	"clubs_coordinator",
 ];
 
+const isSuperAdmin = (user) =>
+	Boolean(
+		user &&
+			(user.role === "system_admin" ||
+				user.role === "admin" ||
+				user.isAdmin === true ||
+				user.username === "dbu10101030")
+	);
+
+const isCampusAdmin = (user) =>
+	Boolean(
+		user &&
+			user.role === "campus_admin" &&
+			user.isAdmin !== true &&
+			normalizeCampus(user.managedCampus)
+	);
+
+const isGlobalClubOversight = (user) =>
+	Boolean(
+		user &&
+			user.role !== "campus_admin" &&
+			(user.isAdmin === true || ELEVATED_CLUB_OVERSIGHT_ROLES.includes(user.role))
+	);
+
 const isElevatedAdmin = (user) =>
 	Boolean(user && (user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role)));
 
@@ -95,12 +184,15 @@ const checkIsClubAuthorized = (club, user) => {
 		getLeaderId(club.leadership?.secretary) === userIdStr ||
 		getLeaderId(club.leadership?.treasurer) === userIdStr;
 
-	// Ordinary club presidents (role === 'president' with isAdmin !== true) are scoped to their own club only.
-	const isElevated =
-		user.isAdmin === true ||
-		ELEVATED_CLUB_OVERSIGHT_ROLES.includes(user.role);
+	if (isLeader || isGlobalClubOversight(user)) {
+		return true;
+	}
 
-	return Boolean(isLeader || isElevated);
+	if (isCampusAdmin(user)) {
+		return isCampusMatch(club.campus, user.managedCampus);
+	}
+
+	return false;
 };
 
 const adminOnly = (req, res, next) => {
@@ -118,6 +210,41 @@ const adminOnly = (req, res, next) => {
 	return res.status(403).json({
 		success: false,
 		message: "Access denied. Higher privileges required.",
+	});
+};
+
+const clubAdminOnly = (req, res, next) => {
+	if (!req.user) {
+		return res.status(401).json({
+			success: false,
+			message: "Not authorized",
+		});
+	}
+
+	if (isGlobalClubOversight(req.user)) {
+		req.campusScope = {};
+		return next();
+	}
+
+	if (req.user.role === "campus_admin") {
+		if (!normalizeCampus(req.user.managedCampus)) {
+			return res.status(403).json({
+				success: false,
+				message: "Campus Admin account does not have an assigned campus.",
+			});
+		}
+		req.campusScope = buildCampusFilterQuery(req.user.managedCampus);
+		return next();
+	}
+
+	if (isElevatedAdmin(req.user)) {
+		req.campusScope = {};
+		return next();
+	}
+
+	return res.status(403).json({
+		success: false,
+		message: "Access denied. Club administration privileges required.",
 	});
 };
 
@@ -199,7 +326,7 @@ const optionalAuth = async (req, res, next) => {
 	next();
 };
 
-// Club Leader access (for specific club)
+// Club Leader access (for specific club or scoped campus_admin)
 const clubLeader = async (req, res, next) => {
 	try {
 		if (!req.user) {
@@ -209,10 +336,7 @@ const clubLeader = async (req, res, next) => {
 			});
 		}
 
-		if (
-			req.user.isAdmin === true ||
-			ELEVATED_CLUB_OVERSIGHT_ROLES.includes(req.user.role)
-		) {
+		if (isGlobalClubOversight(req.user)) {
 			return next();
 		}
 
@@ -226,27 +350,21 @@ const clubLeader = async (req, res, next) => {
 			});
 		}
 
-		// Safely normalize user and leader IDs
-		const userIdStr = (req.user._id || req.user.id || '').toString();
-		const getLeaderId = (leader) => {
-			if (!leader) return '';
-			return (leader._id || leader).toString();
-		};
+		if (checkIsClubAuthorized(club, req.user)) {
+			return next();
+		}
 
-		const isLeader =
-			getLeaderId(club.leadership?.president) === userIdStr ||
-			getLeaderId(club.leadership?.vicePresident) === userIdStr ||
-			getLeaderId(club.leadership?.secretary) === userIdStr ||
-			getLeaderId(club.leadership?.treasurer) === userIdStr;
-
-		if (isLeader) {
-			next();
-		} else {
-			res.status(403).json({
+		if (req.user.role === "campus_admin") {
+			return res.status(403).json({
 				success: false,
-				message: "Access denied. Club leadership privileges required."
+				message: "Access denied. This club belongs to another campus."
 			});
 		}
+
+		return res.status(403).json({
+			success: false,
+			message: "Access denied. Club leadership privileges required."
+		});
 	} catch (error) {
 		console.error("Club leader check error:", error);
 		res.status(500).json({
@@ -284,6 +402,7 @@ const isPresidentOrElectoralAdmin = async (req, res, next) => {
 	const isClubUser =
 		!isDedicatedOfficial && (
 			isGenericClubPresident ||
+			req.user.role === 'campus_admin' ||
 			req.user.role === 'club_admin' ||
 			req.user.role === 'clubs_coordinator' ||
 			req.user.role === 'club_coordinator' ||
@@ -337,6 +456,7 @@ const committeeOrPresidentOnly = isPresidentOrElectoralAdmin;
 module.exports = {
 	protect,
 	adminOnly,
+	clubAdminOnly,
 	presidentOnly,
 	isPresidentOrElectoralAdmin,
 	committeeOrPresidentOnly,
@@ -346,7 +466,15 @@ module.exports = {
 	optionalAuth,
 	clubLeader,
 	isElevatedAdmin,
+	isSuperAdmin,
+	isCampusAdmin,
+	isGlobalClubOversight,
 	checkIsClubAuthorized,
+	MANAGED_CAMPUSES,
+	normalizeCampus,
+	getCampusAliases,
+	isCampusMatch,
+	buildCampusFilterQuery,
 	ELEVATED_ADMIN_ROLES,
 	ELEVATED_CLUB_OVERSIGHT_ROLES
 };

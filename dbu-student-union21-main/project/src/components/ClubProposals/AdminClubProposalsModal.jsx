@@ -99,6 +99,7 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
       const res = await apiService.createClubFromProposal(proposal._id, {
         name: proposal.proposedClub.name,
         category: proposal.proposedClub.category,
+        campus: proposal.proposedClub.campus || "Main Campus",
         description: proposal.proposedClub.shortDescription,
         contactEmail: proposal.proposer.email,
         contactPhone: proposal.proposer.phone,
@@ -128,6 +129,11 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
               <span className="inline-block bg-blue-500/20 text-blue-200 border border-blue-400/30 text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 Authorized Administrative Dashboard
               </span>
+              {user?.role === "campus_admin" && user?.managedCampus && (
+                <span className="inline-block bg-sky-500/25 text-sky-100 border border-sky-400/40 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                  Campus Scope: {user.managedCampus}
+                </span>
+              )}
               <span className="inline-block bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
                 {counts.pending} Pending Review
               </span>

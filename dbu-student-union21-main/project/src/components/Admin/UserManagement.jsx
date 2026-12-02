@@ -29,9 +29,17 @@ import {
   FileSpreadsheet
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { MANAGED_CAMPUSES } from "../../utils/clubHelpers";
 
 export function UserManagement() {
   const { user: currentUser } = useAuth();
+  const isSuperAdmin = Boolean(
+    currentUser &&
+      (currentUser.role === "admin" ||
+        currentUser.role === "system_admin" ||
+        currentUser.isAdmin === true ||
+        currentUser.username === "dbu10101030")
+  );
   
   // State variables
   const [users, setUsers] = useState([]);
@@ -60,6 +68,7 @@ export function UserManagement() {
     email: "",
     password: "",
     role: "student",
+    managedCampus: "Main Campus",
     department: "",
     year: "1st Year",
     isAdmin: false,
@@ -72,6 +81,7 @@ export function UserManagement() {
     nameAm: "",
     email: "",
     role: "student",
+    managedCampus: "Main Campus",
     department: "",
     year: "1st Year",
     isActive: true,
@@ -168,10 +178,19 @@ export function UserManagement() {
       toast.error("Please fill all required fields");
       return;
     }
+    if (createForm.role === "campus_admin" && !createForm.managedCampus) {
+      toast.error("Please select an assigned campus for Campus Admin");
+      return;
+    }
 
     try {
       setActionLoading(true);
-      const res = await apiService.createUser(createForm);
+      const payload = {
+        ...createForm,
+        managedCampus: createForm.role === "campus_admin" ? createForm.managedCampus : null,
+        isAdmin: createForm.role === "campus_admin" ? false : createForm.isAdmin
+      };
+      const res = await apiService.createUser(payload);
       if (res.success) {
         toast.success("New user/leader profile created!");
         setShowCreateModal(false);
@@ -182,6 +201,7 @@ export function UserManagement() {
           email: "",
           password: "",
           role: "student",
+          managedCampus: "Main Campus",
           department: "",
           year: "1st Year",
           isAdmin: false,
@@ -206,6 +226,7 @@ export function UserManagement() {
       nameAm: user.nameAm || "",
       email: user.email || "",
       role: user.role || "student",
+      managedCampus: user.managedCampus || "Main Campus",
       department: user.department || "",
       year: user.year || "1st Year",
       isActive: user.isActive !== undefined ? user.isActive : true,
@@ -222,11 +243,31 @@ export function UserManagement() {
   const handleUpdateUser = async (e) => {
     e.preventDefault();
     if (!selectedUser) return;
+    if (editForm.role === "campus_admin" && !editForm.managedCampus) {
+      toast.error("Please select an assigned campus for Campus Admin");
+      return;
+    }
 
     try {
       setActionLoading(true);
-      const res = await apiService.updateUser(selectedUser._id, editForm);
+      const payload = {
+        ...editForm,
+        managedCampus: editForm.role === "campus_admin" ? editForm.managedCampus : null,
+        isAdmin: editForm.role === "campus_admin" ? false : editForm.isAdmin
+      };
+      const res = await apiService.updateUser(selectedUser._id, payload);
       if (res.success) {
+        if (editForm.role === "campus_admin") {
+          await apiService.assignCampusAdmin(selectedUser._id, {
+            assign: true,
+            managedCampus: editForm.managedCampus
+          });
+        } else if (selectedUser.role === "campus_admin" && editForm.role !== "campus_admin") {
+          await apiService.assignCampusAdmin(selectedUser._id, {
+            assign: false,
+            fallbackRole: editForm.role
+          });
+        }
         toast.success("User profile updated successfully!");
         setShowEditModal(false);
         setSelectedUser(null);
@@ -300,7 +341,7 @@ export function UserManagement() {
     }
   };
 
-  const getRoleBadge = (role) => {
+  const getRoleBadge = (role, managedCampus) => {
     const roles = {
       student: { label: "Student", style: "bg-gray-100 text-gray-800 border-gray-200" },
       admin: { label: "System Admin", style: "bg-red-50 text-red-700 border-red-100" },
@@ -308,6 +349,10 @@ export function UserManagement() {
       council_president: { label: "Council President", style: "bg-indigo-50 text-indigo-700 border-indigo-100 font-semibold" },
       council_secretary: { label: "Council Secretary", style: "bg-purple-50 text-purple-700 border-purple-100" },
       clubs_coordinator: { label: "Clubs Coordinator", style: "bg-emerald-50 text-emerald-700 border-emerald-100" },
+      campus_admin: {
+        label: managedCampus ? `Campus Admin · ${managedCampus}` : "Campus Admin",
+        style: "bg-sky-50 text-sky-800 border-sky-200 font-semibold"
+      },
       academic_affairs: { label: "Academic Affairs", style: "bg-amber-50 text-amber-700 border-amber-100" },
       system_admin: { label: "Super Admin", style: "bg-rose-100 text-rose-800 border-rose-200 font-bold" }
     };
@@ -444,6 +489,7 @@ export function UserManagement() {
                 <option value="council_president">Council President</option>
                 <option value="council_secretary">Council Secretary</option>
                 <option value="clubs_coordinator">Clubs Coordinator</option>
+                <option value="campus_admin">Campus Admin</option>
                 <option value="academic_affairs">Academic Affairs</option>
               </select>
 
@@ -553,7 +599,7 @@ export function UserManagement() {
 
                       {/* Role */}
                       <td className="px-6 py-4">
-                        {getRoleBadge(item.role)}
+                        {getRoleBadge(item.role, item.managedCampus)}
                       </td>
 
                       {/* Status Badges */}
@@ -805,9 +851,28 @@ export function UserManagement() {
                       <option value="council_president">Council President</option>
                       <option value="council_secretary">Council Secretary</option>
                       <option value="clubs_coordinator">Clubs Coordinator</option>
+                      {isSuperAdmin && <option value="campus_admin">Campus Admin</option>}
                       <option value="academic_affairs">Academic Affairs</option>
                     </select>
                   </div>
+
+                  {isSuperAdmin && createForm.role === "campus_admin" && (
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Assigned Campus *</label>
+                      <select
+                        value={createForm.managedCampus}
+                        onChange={(e) => setCreateForm({ ...createForm, managedCampus: e.target.value })}
+                        required
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 outline-none bg-white text-gray-800"
+                      >
+                        {MANAGED_CAMPUSES.map((campusName) => (
+                          <option key={campusName} value={campusName}>
+                            {campusName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {/* Dormitory address */}
@@ -996,9 +1061,28 @@ export function UserManagement() {
                       <option value="council_president">Council President</option>
                       <option value="council_secretary">Council Secretary</option>
                       <option value="clubs_coordinator">Clubs Coordinator</option>
+                      {isSuperAdmin && <option value="campus_admin">Campus Admin</option>}
                       <option value="academic_affairs">Academic Affairs</option>
                     </select>
                   </div>
+
+                  {isSuperAdmin && editForm.role === "campus_admin" && (
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Assigned Campus *</label>
+                      <select
+                        value={editForm.managedCampus}
+                        onChange={(e) => setEditForm({ ...editForm, managedCampus: e.target.value })}
+                        required
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 outline-none bg-white text-gray-800"
+                      >
+                        {MANAGED_CAMPUSES.map((campusName) => (
+                          <option key={campusName} value={campusName}>
+                            {campusName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* Dorm Address */}
                   <div>
@@ -1036,10 +1120,10 @@ export function UserManagement() {
                       <input
                         type="checkbox"
                         id="editIsAdmin"
-                        checked={editForm.isAdmin}
+                        checked={editForm.role === "campus_admin" ? false : editForm.isAdmin}
                         onChange={(e) => setEditForm({ ...editForm, isAdmin: e.target.checked })}
                         className="h-4 w-4 text-sky-600 focus:ring-sky-500 border-gray-300 rounded"
-                        disabled={selectedUser._id === currentUser.id} // protect admin self-demotion
+                        disabled={selectedUser._id === currentUser.id || editForm.role === "campus_admin"}
                       />
                       <label htmlFor="editIsAdmin" className="text-xs font-bold text-gray-700 cursor-pointer">
                         Grant System Admin Privileges
