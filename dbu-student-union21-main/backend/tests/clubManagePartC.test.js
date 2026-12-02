@@ -235,6 +235,58 @@ describe('Part C Full-Screen Club Management Backend Contracts', () => {
     expect(clearRes.body.leadership.secretary).toBeNull();
   });
 
+  it('safely assigns legacy students as representative even when User has legacy fields or club.members contains guest (user: null) entries', async () => {
+    const legacyUserId = new mongoose.Types.ObjectId();
+    // Insert a legacy User document directly via Mongo collection bypassing Mongoose validation
+    await User.collection.insertOne({
+      _id: legacyUserId,
+      name: 'Muluken Legacy Representative Name Exceeding Normal Limits If Long',
+      username: 'muluken_legacy',
+      email: 'muluken+club@dbu.edu.et',
+      role: 'student',
+      isActive: true,
+    });
+
+    // Inject a guest application entry (user: null) into clubA.members before reassigning
+    await Club.collection.updateOne(
+      { _id: clubA._id },
+      {
+        $push: {
+          members: {
+            _id: new mongoose.Types.ObjectId(),
+            user: null,
+            fullName: 'Guest Applicant',
+            department: 'CS',
+            year: '1st Year',
+            status: 'pending',
+            role: 'member',
+          },
+        },
+      }
+    );
+
+    const assignLegacyRes = await request(app)
+      .patch(`/api/clubs/${clubA._id}/assign-leader`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userId: legacyUserId.toString() });
+
+    expect(assignLegacyRes.statusCode).toBe(200);
+    expect(assignLegacyRes.body.success).toBe(true);
+    expect(assignLegacyRes.body.club.leadership.president._id.toString()).toBe(
+      legacyUserId.toString()
+    );
+
+    const promoted = await User.findById(legacyUserId).lean();
+    expect(promoted.role).toBe('club_leader');
+    expect(promoted.clubId.toString()).toBe(clubA._id.toString());
+
+    const invalidIdRes = await request(app)
+      .patch(`/api/clubs/${clubA._id}/assign-leader`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userId: 'not-a-valid-objectid' });
+    expect(invalidIdRes.statusCode).toBe(400);
+  });
+
   it('enforces per-club authorization on club event creation, edits, submission, and check-in controls', async () => {
     // Cross-club leader blocked from creating event on Club A
     const crossCreate = await request(app)
