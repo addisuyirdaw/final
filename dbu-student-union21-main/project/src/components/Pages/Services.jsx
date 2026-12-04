@@ -43,9 +43,10 @@ export function Services() {
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: index * 0.04 }}
-                className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-4 font-medium text-gray-900"
+                className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-4"
               >
-                {service.nameEn}
+                <h3 className="font-semibold text-gray-900">{service.nameEn}</h3>
+                <p className="mt-1 text-sm text-gray-600">{service.description}</p>
               </motion.div>
             ))}
           </div>
