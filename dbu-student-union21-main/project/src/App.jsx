@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
@@ -7,53 +7,60 @@ import { Layout } from "./components/Layout/Layout";
 import { ProtectedRoute } from "./components/Auth/ProtectedRoute";
 import { AdminRoute } from "./components/Auth/AdminRoute";
 import { FinancialRoute } from "./components/Auth/FinancialRoute";
-import { LoginForm } from "./components/Auth/LoginForm";
-import { ForgotPassword } from "./components/Auth/ForgotPassword";
-import { ResetPassword } from "./components/Auth/ResetPassword";
-import { Home } from "./components/Pages/Home";
-import { MaintenanceHome } from "./components/Pages/MaintenanceHome";
 import { IS_MAINTENANCE_MODE } from "./config/maintenance";
-import { Clubs } from "./components/Pages/Clubs";
-import { ClubProfilePage } from "./components/Clubs/ClubProfilePage";
-import { ClubManagePage } from "./components/Clubs/Manage/ClubManagePage";
-import { MyClubsPage } from "./components/Clubs/MyClubsPage";
-import { NotificationsPage } from "./components/Pages/NotificationsPage";
-import { Elections } from "./components/Pages/Elections";
-import { Services } from "./components/Pages/Services";
-import { Latest } from "./components/Pages/Latest";
-import { Complaints } from "./components/Pages/Complaints";
-import { Dashboard } from "./components/Dashboard/Dashboard";
-import { AdminDashboard } from "./components/Admin/AdminDashboard";
-import { About } from "./components/Pages/About";
-import { Contact } from "./components/Pages/Contact";
-import { ReportsInbox } from "./components/Pages/ReportsInbox";
-import { CommunicationLog } from "./components/Pages/CommunicationLog";
-import { CollaborationHub } from "./pages/CollaborationHub";
-import RestrictedAccess from "./components/Pages/RestrictedAccess";
-import ChatAssistant from "./components/ChatAssistant";
-import { CarouselAdmin } from "./components/Pages/CarouselAdmin";
-import { LeadershipManager } from "./components/Admin/LeadershipManager";
-import { LeadershipProfile } from "./components/Pages/LeadershipProfile";
-import { Executives } from "./components/Pages/Executives";
-import { Union } from "./components/Pages/Union";
-import { ServicesDirectory } from "./components/Pages/ServicesDirectory";
-import { Dormitory } from "./components/Pages/Dormitory";
-import { LeadershipDepartment } from "./components/Pages/LeadershipDepartment";
-import { Profile } from "./components/Pages/Profile";
-import { CrossCampusNetwork } from "./components/Pages/CrossCampusNetwork";
-import { AttendanceHub } from "./components/Pages/AttendanceHub";
-import { CoCurricularTranscriptView } from "./components/Attendance/CoCurricularTranscriptView";
-import { UserManagement } from "./components/Admin/UserManagement";
-import { VerifyPage } from "./components/Pages/VerifyPage";
-import { CertificatesAdmin } from "./components/Admin/CertificatesAdmin";
-import { BudgetDashboard } from "./components/Budget/BudgetDashboard";
-import { MicroGrantPortal } from "./components/Budget/MicroGrantPortal";
-import { EventsPage } from "./components/Pages/EventsPage";
 import { PresidentRoute } from "./components/Auth/PresidentRoute";
-import { PresidentPage } from "./components/President/PresidentPage";
-import { ProposalSubmission } from "./components/Pages/ProposalSubmission";
-import { ProposalsAdmin } from "./components/Admin/ProposalsAdmin";
 import "./index.css";
+
+const lazyNamed = (loadModule, exportName) =>
+  lazy(() => loadModule().then((module) => ({ default: module[exportName] })));
+
+const LoginForm = lazyNamed(() => import("./components/Auth/LoginForm"), "LoginForm");
+const ForgotPassword = lazyNamed(() => import("./components/Auth/ForgotPassword"), "ForgotPassword");
+const ResetPassword = lazyNamed(() => import("./components/Auth/ResetPassword"), "ResetPassword");
+const Home = lazyNamed(() => import("./components/Pages/Home"), "Home");
+const MaintenanceHome = lazyNamed(() => import("./components/Pages/MaintenanceHome"), "MaintenanceHome");
+const Clubs = lazyNamed(() => import("./components/Pages/Clubs"), "Clubs");
+const ClubProfilePage = lazyNamed(() => import("./components/Clubs/ClubProfilePage"), "ClubProfilePage");
+const ClubManagePage = lazyNamed(() => import("./components/Clubs/Manage/ClubManagePage"), "ClubManagePage");
+const MyClubsPage = lazyNamed(() => import("./components/Clubs/MyClubsPage"), "MyClubsPage");
+const NotificationsPage = lazyNamed(() => import("./components/Pages/NotificationsPage"), "NotificationsPage");
+const Elections = lazyNamed(() => import("./components/Pages/Elections"), "Elections");
+const Services = lazyNamed(() => import("./components/Pages/Services"), "Services");
+const Latest = lazyNamed(() => import("./components/Pages/Latest"), "Latest");
+const Complaints = lazyNamed(() => import("./components/Pages/Complaints"), "Complaints");
+const Dashboard = lazyNamed(() => import("./components/Dashboard/Dashboard"), "Dashboard");
+const AdminDashboard = lazyNamed(() => import("./components/Admin/AdminDashboard"), "AdminDashboard");
+const About = lazyNamed(() => import("./components/Pages/About"), "About");
+const Contact = lazyNamed(() => import("./components/Pages/Contact"), "Contact");
+const ReportsInbox = lazyNamed(() => import("./components/Pages/ReportsInbox"), "ReportsInbox");
+const CommunicationLog = lazyNamed(() => import("./components/Pages/CommunicationLog"), "CommunicationLog");
+const CollaborationHub = lazyNamed(() => import("./pages/CollaborationHub"), "CollaborationHub");
+const RestrictedAccess = lazyNamed(() => import("./components/Pages/RestrictedAccess"), "default");
+const ChatAssistant = lazyNamed(() => import("./components/ChatAssistant"), "default");
+const CarouselAdmin = lazyNamed(() => import("./components/Pages/CarouselAdmin"), "CarouselAdmin");
+const LeadershipManager = lazyNamed(() => import("./components/Admin/LeadershipManager"), "LeadershipManager");
+const LeadershipProfile = lazyNamed(() => import("./components/Pages/LeadershipProfile"), "LeadershipProfile");
+const Executives = lazyNamed(() => import("./components/Pages/Executives"), "Executives");
+const Union = lazyNamed(() => import("./components/Pages/Union"), "Union");
+const ServicesDirectory = lazyNamed(() => import("./components/Pages/ServicesDirectory"), "ServicesDirectory");
+const Dormitory = lazyNamed(() => import("./components/Pages/Dormitory"), "Dormitory");
+const LeadershipDepartment = lazyNamed(() => import("./components/Pages/LeadershipDepartment"), "LeadershipDepartment");
+const Profile = lazyNamed(() => import("./components/Pages/Profile"), "Profile");
+const CrossCampusNetwork = lazyNamed(() => import("./components/Pages/CrossCampusNetwork"), "CrossCampusNetwork");
+const AttendanceHub = lazyNamed(() => import("./components/Pages/AttendanceHub"), "AttendanceHub");
+const CoCurricularTranscriptView = lazyNamed(
+  () => import("./components/Attendance/CoCurricularTranscriptView"),
+  "CoCurricularTranscriptView"
+);
+const UserManagement = lazyNamed(() => import("./components/Admin/UserManagement"), "UserManagement");
+const VerifyPage = lazyNamed(() => import("./components/Pages/VerifyPage"), "VerifyPage");
+const CertificatesAdmin = lazyNamed(() => import("./components/Admin/CertificatesAdmin"), "CertificatesAdmin");
+const BudgetDashboard = lazyNamed(() => import("./components/Budget/BudgetDashboard"), "BudgetDashboard");
+const MicroGrantPortal = lazyNamed(() => import("./components/Budget/MicroGrantPortal"), "MicroGrantPortal");
+const EventsPage = lazyNamed(() => import("./components/Pages/EventsPage"), "EventsPage");
+const PresidentPage = lazyNamed(() => import("./components/President/PresidentPage"), "PresidentPage");
+const ProposalSubmission = lazyNamed(() => import("./components/Pages/ProposalSubmission"), "ProposalSubmission");
+const ProposalsAdmin = lazyNamed(() => import("./components/Admin/ProposalsAdmin"), "ProposalsAdmin");
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -72,6 +79,13 @@ function AppContent() {
   return (
     <Router>
       <Layout>
+        <Suspense
+          fallback={
+            <div role="status" aria-live="polite" className="flex min-h-[40vh] items-center justify-center text-sm text-slate-600">
+              Loading page…
+            </div>
+          }
+        >
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={IS_MAINTENANCE_MODE ? <MaintenanceHome /> : <Home />} />
@@ -412,6 +426,7 @@ function AppContent() {
             }
           />
         </Routes>
+        </Suspense>
       </Layout>
 
       <Toaster
@@ -424,7 +439,9 @@ function AppContent() {
           },
         }}
       />
-      <ChatAssistant />
+      <Suspense fallback={null}>
+        <ChatAssistant />
+      </Suspense>
     </Router>
   );
 }
