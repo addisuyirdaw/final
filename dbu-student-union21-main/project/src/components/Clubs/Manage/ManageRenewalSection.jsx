@@ -1,6 +1,6 @@
 /** @format */
 import React, { useState, useEffect, useCallback } from "react";
-import { CheckCircle2, Plus, Send, RotateCcw, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Plus, RefreshCw, Send, RotateCcw, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
 import { ConfirmActionModal } from "./ConfirmActionModal";
@@ -21,6 +21,7 @@ export function ManageRenewalSection({ club, currentUser }) {
 
   const [renewals, setRenewals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingRenewal, setEditingRenewal] = useState(null);
   const [formData, setFormData] = useState(EMPTY_RENEWAL);
@@ -32,11 +33,12 @@ export function ManageRenewalSection({ club, currentUser }) {
 
   const loadRenewals = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const resp = await apiService.getClubRenewals(clubId);
       setRenewals(Array.isArray(resp?.renewals) ? resp.renewals : []);
-    } catch {
-      setRenewals([]);
+    } catch (err) {
+      setLoadError(err?.message || "Unable to load renewal records. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -219,6 +221,17 @@ export function ManageRenewalSection({ club, currentUser }) {
       {loading ? (
         <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
           Loading renewal records...
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-5 w-5 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button type="button" onClick={loadRenewals} className="inline-flex items-center gap-1.5 font-semibold underline">
+            <RefreshCw className="h-4 w-4" />
+            Retry
+          </button>
         </div>
       ) : renewals.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">

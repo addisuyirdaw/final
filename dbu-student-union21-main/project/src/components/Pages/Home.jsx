@@ -51,12 +51,14 @@ export const Home = () => {
 	};
 	const [announcements, setAnnouncements] = useState([]);
 	const [directives, setDirectives] = useState([]);
+	const [upcomingEvents, setUpcomingEvents] = useState([]);
+	const [eventsLoading, setEventsLoading] = useState(true);
+	const [eventsError, setEventsError] = useState(false);
 	const [isLoadingStats, setIsLoadingStats] = useState(true);
 	const [stats, setStats] = useState({
 		activeStudents: "0",
 		clubs: "0",
-		serviceBranches: "0",
-		satisfactionRate: "0%"
+		serviceBranches: "0"
 	});
 	const [showElectionModal, setShowElectionModal] = useState(false);
 	const [showClubModal, setShowClubModal] = useState(false);
@@ -133,6 +135,22 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	const [carouselSlides, setCarouselSlides] = useState(DEFAULT_CAROUSEL_SLIDES);
 	const [carouselLoading, setCarouselLoading] = useState(true);
 	const [loadedImages, setLoadedImages] = useState({});
+
+	const loadUpcomingEvents = useCallback(async () => {
+		setEventsLoading(true);
+		setEventsError(false);
+		try {
+			const response = await apiService.getUpcomingEvents();
+			setUpcomingEvents(
+				response?.success && Array.isArray(response.events) ? response.events : []
+			);
+		} catch (error) {
+			console.error("Error loading upcoming events:", error);
+			setEventsError(true);
+		} finally {
+			setEventsLoading(false);
+		}
+	}, []);
 
 	const fetchCarousel = useCallback(async () => {
 		try {
@@ -225,6 +243,10 @@ const DEFAULT_CAROUSEL_SLIDES = [
 		loadData();
 	}, []);
 
+	useEffect(() => {
+		loadUpcomingEvents();
+	}, [loadUpcomingEvents]);
+
 	const loadData = async () => {
 		try {
 			setIsLoadingStats(true);
@@ -248,25 +270,16 @@ const DEFAULT_CAROUSEL_SLIDES = [
 
 			// Fetch dynamic stats
 			try {
-				const [userStats, clubStats, branchData, complaintStats] = await Promise.all([
+				const [userStats, clubStats, branchData] = await Promise.all([
 					apiService.getUserPublicStats(),
 					apiService.getClubPublicStats(),
-					apiService.getBranches(),
-					apiService.getComplaintPublicStats().catch(() => ({ total: 0, resolved: 0 }))
+					apiService.getBranches()
 				]);
-
-				// Calculate satisfaction rate (simple demo logic: resolved / total)
-				let satisfaction = 95; // Default fallback
-				if (complaintStats && complaintStats.total > 0) {
-					satisfaction = Math.round((complaintStats.resolved || 0) / complaintStats.total * 100);
-					if (satisfaction === 0) satisfaction = 100; // If no complaints yet, it's 100% technically
-				}
 
 				setStats({
 					activeStudents: userStats?.total?.toLocaleString() || "0",
 					clubs: clubStats?.total?.toString() || "0",
-					serviceBranches: branchData?.count?.toString() || "0",
-					satisfactionRate: `${satisfaction}%`
+					serviceBranches: branchData?.count?.toString() || "0"
 				});
 			} catch (statError) {
 				console.error('Error loading stats:', statError);
@@ -318,7 +331,6 @@ const DEFAULT_CAROUSEL_SLIDES = [
 		{ number: stats.activeStudents, label: "Active Students" },
 		{ number: stats.clubs, label: "Student Clubs" },
 		{ number: stats.serviceBranches, label: "Service Branches" },
-		{ number: stats.satisfactionRate, label: "Satisfaction Rate" },
 	];
 
 	if (user && (user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true)) {
@@ -467,14 +479,11 @@ const DEFAULT_CAROUSEL_SLIDES = [
 							<p className="text-blue-200 text-sm">Your unified gateway to student governance, campus services, and organization directories.</p>
 						</div>
 						<div className="flex flex-row gap-3">
-							<motion.button
-								whileHover={{ scale: 1.05, boxShadow: '0 0 24px rgba(59,130,246,0.7)' }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-								onClick={() => scrollToSection('services-section')}
+							<Link
+								to="/register"
 								className="bg-white text-blue-700 px-7 py-3 rounded-xl font-bold shadow-lg cursor-pointer whitespace-nowrap">
-								Get Started
-							</motion.button>
+								Create Student Account
+							</Link>
 							<motion.button
 								whileHover={{ scale: 1.03, boxShadow: '0 0 16px rgba(255,255,255,0.2)' }}
 								whileTap={{ scale: 0.97 }}
@@ -556,51 +565,12 @@ const DEFAULT_CAROUSEL_SLIDES = [
 									);
 								})
 							) : (
-								<>
-									{/* Example Directive 1 */}
-									<div className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-										<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-											<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-										</div>
-										<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-											<img src="/image.png/pr sintayew.jpg" className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" alt="Author" onError={(e) => { e.target.src = "https://ui-avatars.com/api/?name=Sintayehu+Ambachew&background=FFF0F0&color=991B1B&size=48" }} />
-											<div>
-												<h4 className="font-bold text-gray-900">Asst. Prof. Sintayehu Ambachew Worku</h4>
-												<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">Assistant Professor in Educational Psychology</p>
-											</div>
-										</div>
-										<h3 className="text-xl font-bold text-gray-900 mb-2">Guidance Workshop on the 3rd Floor this Friday.</h3>
-										<p className="text-gray-600 mb-6 flex-grow">All students are invited to attend our mental health and guidance workshop to discuss student wellbeing and resources available on campus.</p>
-										<div className="flex items-center justify-between pt-4 border-t border-gray-50">
-											<button onClick={() => navigate('/latest')} className="text-red-700 font-medium text-sm hover:underline flex items-center gap-1">Read More <ArrowRight className="w-4 h-4" /></button>
-											<button onClick={() => user ? navigate('/latest') : navigate('/login')} className="text-gray-500 hover:text-blue-600 text-sm flex items-center gap-1">
-												<MessageSquare className="w-4 h-4" /> Save / Acknowledge
-											</button>
-										</div>
-									</div>
-
-									{/* Example Directive 2 */}
-									<div className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-										<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-											<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-										</div>
-										<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-											<img src="/images/genete.png" className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" alt="Author" />
-											<div>
-												<h4 className="font-bold text-gray-900">Genete Fetene</h4>
-												<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">Head of Dormitory Services</p>
-											</div>
-										</div>
-										<h3 className="text-xl font-bold text-gray-900 mb-2">Dormitory Registration for 2nd Year Students is now open.</h3>
-										<p className="text-gray-600 mb-6 flex-grow">Please ensure all required documents are submitted to the housing office before the end of the week. Late submissions will face penalties.</p>
-										<div className="flex items-center justify-between pt-4 border-t border-gray-50">
-											<button onClick={() => navigate('/latest')} className="text-red-700 font-medium text-sm hover:underline flex items-center gap-1">Read More <ArrowRight className="w-4 h-4" /></button>
-											<button onClick={() => user ? navigate('/latest') : navigate('/login')} className="text-gray-500 hover:text-blue-600 text-sm flex items-center gap-1">
-												<MessageSquare className="w-4 h-4" /> Save / Acknowledge
-											</button>
-										</div>
-									</div>
-								</>
+								<div className="col-span-full rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
+									<p className="text-sm text-slate-600">No current official directives have been published.</p>
+									<Link to="/latest" className="mt-3 inline-flex text-sm font-semibold text-sky-700 hover:text-sky-800">
+										View all announcements
+									</Link>
+								</div>
 							)}
 						</div>
 					</div>
@@ -610,7 +580,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			{/* Stats Section */}
 			<section className="py-16 bg-white">
 				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="grid grid-cols-2 md:grid-cols-4 gap-8">
+					<div className="grid grid-cols-1 sm:grid-cols-3 gap-8">
 						{statsArray.map((stat, index) => (
 							<motion.div
 								key={index}
@@ -676,45 +646,38 @@ const DEFAULT_CAROUSEL_SLIDES = [
 							<h2 className="text-3xl font-bold text-gray-900 mb-2">Upcoming Club Events</h2>
 							<p className="text-gray-600">Discover what's happening across all 11 campus clubs.</p>
 						</div>
-						<div className="mt-4 md:mt-0 flex flex-col sm:flex-row gap-4 w-full md:w-auto">
-							<select className="border border-gray-300 rounded-lg px-4 py-2 bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium">
-								<option value="all">All Clubs</option>
-								<option value="begoadragot">Begoadragot</option>
-								<option value="booking">Booking Club</option>
-								<option value="career-dev">Career Development</option>
-								<option value="civil-eng">Civil Engineering</option>
-								<option value="food-eng">Food Engineering</option>
-								<option value="hohe-tesfa">Hohe Tesfa</option>
-								<option value="idea-hub">Idea Hub</option>
-								<option value="law-club">Law Club</option>
-								<option value="mech-club">Mechanical Club</option>
-								<option value="tecktonic">Tecktonic</option>
-								<option value="truth-culture">Truth Culture</option>
-							</select>
-							{user && user.role === 'club_leader' && (
-								<button className="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700 transition-colors whitespace-nowrap shadow-sm">
-									+ Post Event
-								</button>
-							)}
-						</div>
+						<Link to="/events" className="mt-4 md:mt-0 inline-flex items-center justify-center rounded-lg border border-blue-600 px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+							Explore all events
+						</Link>
 					</div>
 
 					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-						{/* Example Event */}
-						<div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden flex flex-col h-full hover:shadow-md transition-shadow">
-							<div className="h-32 bg-blue-600 p-6 flex flex-col justify-end bg-gradient-to-tr from-blue-700 to-blue-500">
-								<span className="text-blue-100 font-bold text-xs uppercase tracking-wider mb-1">Tecktonic</span>
-								<h3 className="text-white text-xl font-bold leading-tight">Annual Hackathon</h3>
+						{eventsLoading ? (
+							<p className="col-span-full text-sm text-slate-600">Loading upcoming events…</p>
+						) : eventsError ? (
+							<div className="col-span-full rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+								<p>Upcoming events could not be loaded.</p>
+								<button type="button" onClick={loadUpcomingEvents} className="mt-2 font-semibold underline">
+									Try again
+								</button>
 							</div>
-							<div className="p-6 flex flex-col flex-grow">
-								<div className="flex justify-between text-sm text-gray-500 mb-4 font-medium">
-									<span>📅 Oct 15, 2026</span>
-									<span>📍 Block 42 Lab</span>
-								</div>
-								<p className="text-gray-600 mb-6 flex-grow text-sm">Join us for a 24-hour coding sprint to build innovative solutions for campus problems. Top 3 teams win incubation space!</p>
-								<button onClick={() => navigate('/events')} className="w-full border-2 border-blue-600 text-blue-600 font-bold py-2.5 rounded-lg hover:bg-blue-50 transition-colors mt-auto">Explore Events</button>
-							</div>
-						</div>
+						) : upcomingEvents.length > 0 ? (
+							upcomingEvents.slice(0, 3).map((event) => (
+								<article key={event._id || event.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+									<p className="text-xs font-semibold uppercase tracking-wide text-blue-700">{event.club?.name || "Campus event"}</p>
+									<h3 className="mt-2 text-lg font-bold text-slate-900">{event.title}</h3>
+									<p className="mt-2 text-sm text-slate-600">
+										{event.date ? new Date(event.date).toLocaleDateString(undefined, { dateStyle: "medium" }) : "Date to be announced"}
+										{event.location ? ` · ${event.location}` : ""}
+									</p>
+									{event.description && <p className="mt-3 text-sm text-slate-600 line-clamp-3">{event.description}</p>}
+								</article>
+							))
+						) : (
+							<p className="col-span-full rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+								No upcoming events have been published yet. Check back soon or browse the events page.
+							</p>
+						)}
 					</div>
 				</div>
 			</section>

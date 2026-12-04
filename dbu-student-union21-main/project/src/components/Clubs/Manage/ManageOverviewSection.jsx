@@ -1,5 +1,6 @@
 /** @format */
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { Save, ShieldCheck, Zap, Users, MapPin, Calendar } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
@@ -83,6 +84,25 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
           Update official club details, campus assignment, and membership approval behavior.
         </p>
       </div>
+
+      {pendingCount > 0 && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-amber-950">
+              {pendingCount} membership {pendingCount === 1 ? "application needs" : "applications need"} review
+            </h3>
+            <p className="mt-1 text-sm text-amber-900">
+              Review requests so students know whether they can join.
+            </p>
+          </div>
+          <Link
+            to={`/clubs/${clubId}/manage/members`}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-900"
+          >
+            Review applications
+          </Link>
+        </div>
+      )}
 
       {/* Key Indicators */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

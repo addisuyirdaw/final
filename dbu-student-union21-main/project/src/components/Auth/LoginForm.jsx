@@ -75,7 +75,7 @@ export function LoginForm({ initialRegister = false }) {
     try {
       if (!validateUsername(formData.username)) {
         toast.error(
-          "Username must start with 'dbu' followed by 8 digits (e.g., dbu10304058)"
+          "Username must start with 'dbu' followed by 6 to 8 digits (e.g., dbu10304058)"
         );
         setIsLoading(false);
         return;
@@ -113,7 +113,7 @@ export function LoginForm({ initialRegister = false }) {
     try {
       if (!validateUsername(registerData.username)) {
         toast.error(
-          "Username must start with 'dbu' followed by 8 digits (e.g., dbu10304058)"
+          "Username must start with 'dbu' followed by 6 to 8 digits (e.g., dbu10304058)"
         );
         setIsLoading(false);
         return;
@@ -234,14 +234,16 @@ export function LoginForm({ initialRegister = false }) {
                 type="text"
                 required
                 maxLength={11}
+                autoComplete="username"
+                autoCapitalize="none"
                 value={showRegister ? registerData.username : formData.username}
                 onChange={handleInputChange}
                 className="pl-10 w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                placeholder={showRegister ? "dbuXXXXXXXX" : ""}
+                placeholder={showRegister ? "dbu123456" : "University student ID"}
               />
             </div>
             <p className="mt-1 text-xs text-gray-500">
-              Must start with 'dbu' followed by 8 digits
+              Use your student ID: “dbu” followed by 6 to 8 digits.
             </p>
           </div>
 
@@ -367,6 +369,7 @@ export function LoginForm({ initialRegister = false }) {
                 name="password"
                 type={showPassword ? "text" : "password"}
                 required
+                autoComplete={showRegister ? "new-password" : "current-password"}
                 value={showRegister ? registerData.password : formData.password}
                 onChange={handleInputChange}
                 className="pl-10 pr-10 w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
@@ -375,6 +378,8 @@ export function LoginForm({ initialRegister = false }) {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
                 className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
               >
                 {showPassword ? (
@@ -384,9 +389,11 @@ export function LoginForm({ initialRegister = false }) {
                 )}
               </button>
             </div>
-            <p className="mt-1 text-xs text-gray-500">
-              At least 8 characters with uppercase, lowercase, digit, and symbol
-            </p>
+            {showRegister && (
+              <p className="mt-1 text-xs text-gray-500">
+                Use at least 8 characters, including an uppercase letter, a lowercase letter, a number, and a symbol.
+              </p>
+            )}
           </div>
 
           {/* Confirm Password */}
