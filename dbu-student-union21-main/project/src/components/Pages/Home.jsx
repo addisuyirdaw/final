@@ -114,7 +114,6 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	const [carouselLoading, setCarouselLoading] = useState(true);
 	const [isCarouselPaused, setIsCarouselPaused] = useState(false);
 	const [isCarouselHovered, setIsCarouselHovered] = useState(false);
-	const [isCarouselFocused, setIsCarouselFocused] = useState(false);
 	const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 	const touchStartX = useRef(null);
 
@@ -207,23 +206,20 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	}, [carouselSlides.length]);
 
 	useEffect(() => {
-		if (carouselSlides.length < 2 || isCarouselPaused || isCarouselHovered || isCarouselFocused) return;
-		const timer = setInterval(() => {
+		if (carouselSlides.length < 2 || isCarouselPaused || isCarouselHovered || prefersReducedMotion) return;
+		const timer = window.setTimeout(() => {
 			setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
-		}, 2000);
-		return () => clearInterval(timer);
-	}, [carouselSlides.length, isCarouselPaused, isCarouselHovered, isCarouselFocused, prefersReducedMotion]);
+		}, 4500);
+		return () => window.clearTimeout(timer);
+	}, [carouselSlides.length, currentSlide, isCarouselPaused, isCarouselHovered, prefersReducedMotion]);
 
 	const nextSlide = () => {
-		setIsCarouselPaused(true);
 		setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
 	};
 	const prevSlide = () => {
-		setIsCarouselPaused(true);
 		setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
 	};
 	const selectSlide = (index) => {
-		setIsCarouselPaused(true);
 		setCurrentSlide(index);
 	};
 
@@ -360,10 +356,6 @@ const DEFAULT_CAROUSEL_SLIDES = [
 					aria-roledescription="carousel"
 					onPointerEnter={() => setIsCarouselHovered(true)}
 					onPointerLeave={() => setIsCarouselHovered(false)}
-					onFocusCapture={() => setIsCarouselFocused(true)}
-					onBlurCapture={(event) => {
-						if (!event.currentTarget.contains(event.relatedTarget)) setIsCarouselFocused(false);
-					}}
 					onKeyDown={handleCarouselKeyDown}
 					onTouchStart={handleTouchStart}
 					onTouchEnd={handleTouchEnd}
@@ -388,6 +380,15 @@ const DEFAULT_CAROUSEL_SLIDES = [
 							<img
 								src={carouselSlides[currentSlide].image}
 								alt=""
+								aria-hidden="true"
+								className="absolute inset-0 h-full w-full scale-105 object-cover blur-md brightness-50 opacity-70"
+								onError={(event) => {
+									event.currentTarget.style.opacity = "0";
+								}}
+							/>
+							<img
+								src={carouselSlides[currentSlide].image}
+								alt=""
 								width="1920"
 								height="1080"
 								loading="eager"
@@ -397,15 +398,15 @@ const DEFAULT_CAROUSEL_SLIDES = [
 									event.currentTarget.onerror = null;
 									event.currentTarget.src = "/images/main_campus_entrance.png";
 								}}
-								className="absolute inset-0 h-full w-full object-cover"
+								className="absolute inset-0 z-10 h-full w-full object-contain"
 							/>
 							<div
-								className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/10 to-slate-950/10"
+								className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-slate-950/80 via-transparent to-slate-950/10"
 								aria-hidden="true"
 							/>
 							{carouselSlides[currentSlide].caption && (
-								<div className="absolute inset-x-0 bottom-16 px-16 pb-2 text-left text-white sm:bottom-20">
-									<p className="mx-auto max-w-7xl text-xl font-semibold tracking-tight drop-shadow sm:text-3xl lg:text-4xl line-clamp-2">
+								<div className="absolute inset-x-0 bottom-20 z-20 px-14 text-center text-white sm:bottom-24">
+									<p className="mx-auto max-w-5xl text-lg font-semibold leading-snug drop-shadow sm:text-2xl lg:text-3xl line-clamp-2">
 										{carouselSlides[currentSlide].caption}
 									</p>
 								</div>
@@ -413,14 +414,16 @@ const DEFAULT_CAROUSEL_SLIDES = [
 						</motion.div>
 					)}
 
-					<button 
+					<button
+						type="button"
 						onClick={prevSlide}
 						className="absolute left-3 top-1/2 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
 						aria-label="Previous slide"
 					>
 						<ChevronLeft className="h-6 w-6" />
 					</button>
-					<button 
+					<button
+						type="button"
 						onClick={nextSlide}
 						className="absolute right-3 top-1/2 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
 						aria-label="Next slide"
@@ -444,15 +447,18 @@ const DEFAULT_CAROUSEL_SLIDES = [
 						))}
 						<button
 							type="button"
-							onClick={() => {
-								setIsCarouselPaused((paused) => !paused);
-								setIsCarouselFocused(false);
-							}}
-							disabled={carouselSlides.length < 2}
+							onClick={() => setIsCarouselPaused((paused) => !paused)}
+							disabled={prefersReducedMotion || carouselSlides.length < 2}
 							className="ml-1 flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-60"
-							aria-label={isCarouselPaused ? "Start automatic slide rotation" : "Pause automatic slide rotation"}
+							aria-label={prefersReducedMotion
+								? "Automatic rotation disabled by reduced motion preference"
+								: isCarouselPaused
+									? "Start automatic slide rotation"
+									: "Pause automatic slide rotation"}
 						>
-							{isCarouselPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+							{isCarouselPaused || prefersReducedMotion
+								? <Play className="h-4 w-4" />
+								: <Pause className="h-4 w-4" />}
 						</button>
 					</div>
 				</section>

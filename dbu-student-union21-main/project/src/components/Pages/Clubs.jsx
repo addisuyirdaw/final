@@ -22,6 +22,7 @@ import { ProposalStatusLookupModal } from "../ClubProposals/ProposalStatusLookup
 import { AdminClubProposalsModal } from "../ClubProposals/AdminClubProposalsModal";
 import { ClubDirectory } from "../Clubs/ClubDirectory";
 import {
+  CLUB_CATEGORIES,
   CLUB_CAMPUSES,
   isAuthorizedClubManager,
   isCampusAdminUser
@@ -4534,7 +4535,7 @@ export function Clubs() {
                         setNewClub({ ...newClub, category: e.target.value })
                       }
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
-                      {categories.filter((cat) => cat !== "All" && cat !== "Joined").map((cat) => (
+                      {CLUB_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
                           {cat}
                         </option>
