@@ -749,7 +749,7 @@ export function UserManagement() {
                       placeholder="dbu12345678"
                       className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 outline-none text-gray-800"
                     />
-                    <p className="text-[10px] text-gray-400 mt-1">Must start with 'dbu' followed by 8 digits</p>
+                    <p className="text-[10px] text-gray-400 mt-1">Use “dbu” followed by 6 to 8 digits.</p>
                   </div>
 
                   {/* Email */}
