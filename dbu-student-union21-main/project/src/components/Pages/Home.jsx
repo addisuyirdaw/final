@@ -351,7 +351,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			{/* Hero Carousel Section — only for guests */}
 			{!user && (
 				<section 
-					className="relative h-[clamp(260px,36vw,460px)] w-full overflow-hidden bg-slate-900"
+					className="relative h-[62vh] min-h-[360px] max-h-[760px] w-full overflow-hidden bg-slate-950 sm:h-[68vh]"
 					aria-label="Campus Highlights Carousel"
 					aria-roledescription="carousel"
 					onPointerEnter={() => setIsCarouselHovered(true)}
