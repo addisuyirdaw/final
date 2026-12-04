@@ -224,7 +224,7 @@ export function ClubManagePage() {
       case "renewal":
         return <ManageRenewalSection club={club} currentUser={user} />;
       case "certificates":
-        return <ManageCertificatesSection club={club} />;
+        return <ManageCertificatesSection club={club} onClubUpdated={loadClub} />;
       case "overview":
       default:
         return <ManageOverviewSection club={club} currentUser={user} onClubUpdated={loadClub} />;

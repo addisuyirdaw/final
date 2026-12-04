@@ -54,6 +54,7 @@ export function ClubProfilePage() {
   const gallery = Array.isArray(club?.gallery)
     ? club.gallery.filter((imageUrl) => typeof imageUrl === "string" && imageUrl.trim())
     : [];
+  const [failedCoverUrl, setFailedCoverUrl] = useState("");
 
   const loadClubProfile = useCallback(async () => {
     if (!id) return;
@@ -176,6 +177,11 @@ export function ClubProfilePage() {
 
   const clubId = club._id || club.id;
   const logoUrl = getClubLogoUrl(club);
+  const coverImage =
+    typeof club.coverImage === "string" && club.coverImage.trim()
+      ? club.coverImage.trim()
+      : "";
+  const showCoverImage = coverImage && failedCoverUrl !== coverImage;
   const initials = getClubInitials(club.name);
   const monogramClasses = getCategoryMonogramClass(club.category);
   const campus = getClubCampus(club);
@@ -231,18 +237,17 @@ export function ClubProfilePage() {
 
       {/* Club Profile Identity Header */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="h-36 sm:h-48 lg:h-56 bg-slate-100">
-          {club.coverImage ? (
+        {showCoverImage && (
+          <div className="h-40 sm:h-52 lg:h-64 bg-slate-100">
             <img
-              src={club.coverImage}
+              src={coverImage}
               alt=""
               className="h-full w-full object-cover"
               loading="eager"
+              onError={() => setFailedCoverUrl(coverImage)}
             />
-          ) : (
-            <div className="h-full w-full bg-slate-100" aria-hidden="true" />
-          )}
-        </div>
+          </div>
+        )}
         <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-start gap-4 sm:gap-5">
             {logoUrl ? (
@@ -250,6 +255,9 @@ export function ClubProfilePage() {
                 src={logoUrl}
                 alt={club.name}
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                onError={(event) => {
+                  event.currentTarget.hidden = true;
+                }}
               />
             ) : (
               <div

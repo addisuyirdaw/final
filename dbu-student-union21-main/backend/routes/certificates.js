@@ -75,14 +75,6 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
       };
     }
 
-    if (club.certificateDownloadEnabled === false) {
-      return {
-        authorized: false,
-        status: 403,
-        message: 'Certificate issuance is currently restricted for this club.',
-      };
-    }
-
     if (!isTargetClubLeader) {
       let attendanceRatioRequired = true;
       try {
@@ -202,6 +194,13 @@ router.post('/issue', protect, async (req, res) => {
           startDateEC: existing.startDateEC,
           endDateEC: existing.endDateEC,
         },
+      });
+    }
+
+    if (club.certificateDownloadEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Certificate issuance is currently paused for this club.',
       });
     }
 

@@ -647,5 +647,122 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(revokeRes.status).toBe(200);
       expect(revokeRes.body.certificate.status).toBe('REVOKED');
     });
+
+    it('lets authorized club leaders and university admins persist issuance activation and pause', async () => {
+      const pauseRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({ enabled: false });
+      expect(pauseRes.status).toBe(200);
+      expect(pauseRes.body.certificateDownloadEnabled).toBe(false);
+      expect((await Club.findById(club._id)).certificateDownloadEnabled).toBe(false);
+
+      const reloadedClub = await request(app).get(`/api/clubs/${club._id}`);
+      expect(reloadedClub.status).toBe(200);
+      expect(reloadedClub.body.club.certificateDownloadEnabled).toBe(false);
+
+      const activateRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enabled: true });
+      expect(activateRes.status).toBe(200);
+      expect(activateRes.body.certificateDownloadEnabled).toBe(true);
+      expect((await Club.findById(club._id)).certificateDownloadEnabled).toBe(true);
+    });
+
+    it('rejects unauthorized users and club administrators changing another club setting', async () => {
+      const unauthorizedRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${otherStudentToken}`)
+        .send({ enabled: false });
+      expect(unauthorizedRes.status).toBe(403);
+
+      const assignedClubAdmin = await User.create({
+        name: 'Assigned Club Administrator',
+        username: 'dbu20000008',
+        email: 'assigned.setting.admin@dbu.edu.et',
+        password: await bcrypt.hash('ClubAdminPass123!', 10),
+        role: 'club_admin',
+        clubId: club._id,
+        isAdmin: false,
+        isActive: true,
+      });
+      const assignedAdminToken = signToken(assignedClubAdmin);
+      const otherClub = await Club.create({
+        name: 'Certificate Settings Other Club',
+        description: 'Separate club',
+        category: 'Service',
+        founded: '2021',
+        status: 'active',
+      });
+
+      const crossClubRes = await request(app)
+        .post(`/api/clubs/${otherClub._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${assignedAdminToken}`)
+        .send({ enabled: false });
+      expect(crossClubRes.status).toBe(403);
+      expect((await Club.findById(otherClub._id)).certificateDownloadEnabled).toBe(true);
+    });
+
+    it('blocks new issuance while paused but preserves access to already-issued certificates', async () => {
+      const existingIssue = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(existingIssue.status).toBe(201);
+      const certificateNumber = existingIssue.body.certificate.certificateNumber;
+
+      const pauseRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({ enabled: false });
+      expect(pauseRes.status).toBe(200);
+
+      const newIssueWhilePaused = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          studentId: otherStudentUser._id,
+          clubId: club._id,
+          role: 'Paused Test Certificate',
+        });
+      expect(newIssueWhilePaused.status).toBe(403);
+
+      const existingCertificateResponse = await request(app)
+        .get(`/api/certificates/student/${studentUser._id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(existingCertificateResponse.status).toBe(200);
+      expect(
+        existingCertificateResponse.body.certificates.some(
+          (certificate) =>
+            certificate.certificateNumber === certificateNumber && certificate.status === 'VALID'
+        )
+      ).toBe(true);
+
+      const verificationRes = await request(app)
+        .get(`/api/certificates/verify/${certificateNumber}`);
+      expect(verificationRes.status).toBe(200);
+      expect(verificationRes.body.found).toBe(true);
+      expect(verificationRes.body.tampered).toBe(false);
+
+      const activateRes = await request(app)
+        .post(`/api/clubs/${club._id}/toggle-certificates`)
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({ enabled: true });
+      expect(activateRes.status).toBe(200);
+      const issueWhenActive = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({
+          studentId: presidentUser._id,
+          clubId: club._id,
+          role: 'Club Representative',
+        });
+      expect(issueWhenActive.status).toBe(201);
+    });
   });
 });

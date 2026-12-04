@@ -207,10 +207,10 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	}, [carouselSlides.length]);
 
 	useEffect(() => {
-		if (carouselSlides.length < 2 || isCarouselPaused || isCarouselHovered || isCarouselFocused || prefersReducedMotion) return;
+		if (carouselSlides.length < 2 || isCarouselPaused || isCarouselHovered || isCarouselFocused) return;
 		const timer = setInterval(() => {
 			setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
-		}, 7000);
+		}, 2000);
 		return () => clearInterval(timer);
 	}, [carouselSlides.length, isCarouselPaused, isCarouselHovered, isCarouselFocused, prefersReducedMotion]);
 
@@ -355,7 +355,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			{/* Hero Carousel Section — only for guests */}
 			{!user && (
 				<section 
-					className="relative h-[clamp(260px,36vw,460px)] w-full overflow-hidden bg-slate-900"
+					className="relative h-[62vh] min-h-[360px] max-h-[760px] w-full overflow-hidden bg-slate-950 sm:h-[68vh]"
 					aria-label="Campus Highlights Carousel"
 					aria-roledescription="carousel"
 					onPointerEnter={() => setIsCarouselHovered(true)}
@@ -397,11 +397,15 @@ const DEFAULT_CAROUSEL_SLIDES = [
 									event.currentTarget.onerror = null;
 									event.currentTarget.src = "/images/main_campus_entrance.png";
 								}}
-								className="absolute inset-0 h-full w-full object-contain"
+								className="absolute inset-0 h-full w-full object-cover"
+							/>
+							<div
+								className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/10 to-slate-950/10"
+								aria-hidden="true"
 							/>
 							{carouselSlides[currentSlide].caption && (
-								<div className="absolute inset-x-0 bottom-12 bg-slate-950/70 px-16 py-3 text-center text-white">
-									<p className="mx-auto max-w-3xl text-sm font-medium sm:text-base line-clamp-2">
+								<div className="absolute inset-x-0 bottom-16 px-16 pb-2 text-left text-white sm:bottom-20">
+									<p className="mx-auto max-w-7xl text-xl font-semibold tracking-tight drop-shadow sm:text-3xl lg:text-4xl line-clamp-2">
 										{carouselSlides[currentSlide].caption}
 									</p>
 								</div>
@@ -444,11 +448,11 @@ const DEFAULT_CAROUSEL_SLIDES = [
 								setIsCarouselPaused((paused) => !paused);
 								setIsCarouselFocused(false);
 							}}
-							disabled={prefersReducedMotion || carouselSlides.length < 2}
+							disabled={carouselSlides.length < 2}
 							className="ml-1 flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-60"
-							aria-label={prefersReducedMotion ? "Automatic rotation disabled by reduced motion preference" : isCarouselPaused ? "Start automatic slide rotation" : "Pause automatic slide rotation"}
+							aria-label={isCarouselPaused ? "Start automatic slide rotation" : "Pause automatic slide rotation"}
 						>
-							{isCarouselPaused || prefersReducedMotion ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+							{isCarouselPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
 						</button>
 					</div>
 				</section>
