@@ -14,6 +14,9 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
     name: club?.name || "",
     category: club?.category || "Academic",
     campus: getClubCampus(club),
+    image: club?.image || "",
+    coverImage: club?.coverImage || "",
+    galleryText: Array.isArray(club?.gallery) ? club.gallery.join("\n") : "",
     description: club?.description || "",
     meetingSchedule: club?.meetingSchedule || "",
     contactEmail: club?.contactEmail || "",
@@ -27,6 +30,9 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
       name: club?.name || "",
       category: club?.category || "Academic",
       campus: getClubCampus(club),
+      image: club?.image || "",
+      coverImage: club?.coverImage || "",
+      galleryText: Array.isArray(club?.gallery) ? club.gallery.join("\n") : "",
       description: club?.description || "",
       meetingSchedule: club?.meetingSchedule || "",
       contactEmail: club?.contactEmail || "",
@@ -50,7 +56,12 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
     }
     setSaving(true);
     try {
-      const res = await apiService.updateClub(clubId, formData);
+      const { galleryText, ...profileData } = formData;
+      const gallery = galleryText
+        .split(/\r?\n/)
+        .map((imageUrl) => imageUrl.trim())
+        .filter(Boolean);
+      const res = await apiService.updateClub(clubId, { ...profileData, gallery });
       toast.success("Club settings updated");
       await onClubUpdated?.(res?.club);
     } catch (err) {
@@ -230,6 +241,51 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <label htmlFor="club-logo-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Club Logo Image URL
+            </label>
+            <input
+              id="club-logo-url"
+              type="text"
+              value={formData.image}
+              onChange={(e) => setFormData((p) => ({ ...p, image: e.target.value }))}
+              placeholder="Paste an existing image URL or upload path"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="club-cover-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Cover Image URL
+            </label>
+            <input
+              id="club-cover-url"
+              type="text"
+              value={formData.coverImage}
+              onChange={(e) => setFormData((p) => ({ ...p, coverImage: e.target.value }))}
+              placeholder="Optional image URL or upload path"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label htmlFor="club-gallery-urls" className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Gallery Image URLs
+            </label>
+            <textarea
+              id="club-gallery-urls"
+              rows={3}
+              value={formData.galleryText}
+              onChange={(e) => setFormData((p) => ({ ...p, galleryText: e.target.value }))}
+              placeholder="Add one existing image URL or upload path per line"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Leave this empty when the club has no verified gallery images.
+            </p>
           </div>
 
           <div>

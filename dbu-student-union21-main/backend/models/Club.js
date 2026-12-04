@@ -135,6 +135,14 @@ const clubSchema = new mongoose.Schema({
   image: {
     type: String
   },
+  coverImage: {
+    type: String,
+    trim: true
+  },
+  gallery: [{
+    type: String,
+    trim: true
+  }],
   members: [{
     user: {
       type: mongoose.Schema.Types.ObjectId,

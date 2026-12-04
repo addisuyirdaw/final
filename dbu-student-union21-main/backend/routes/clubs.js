@@ -892,7 +892,19 @@ router.post('/', protect, clubAdminOnly, validateClub, async (req, res) => {
 // @access  Private/Club Leader
 router.put('/:id', protect, clubLeader, async (req, res) => {
   try {
-    const { name, description, category, campus, image, contactEmail, meetingSchedule, requirements, status } = req.body;
+    const {
+      name,
+      description,
+      category,
+      campus,
+      image,
+      coverImage,
+      gallery,
+      contactEmail,
+      meetingSchedule,
+      requirements,
+      status
+    } = req.body;
 
     const club = await Club.findById(req.params.id);
     if (!club) {
@@ -937,6 +949,16 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
       club.campus = campus;
     }
     if (image !== undefined) club.image = image;
+    if (coverImage !== undefined) club.coverImage = coverImage;
+    if (gallery !== undefined) {
+      if (!Array.isArray(gallery) || gallery.some((imageUrl) => typeof imageUrl !== 'string')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Gallery must be a list of image URLs'
+        });
+      }
+      club.gallery = gallery.map((imageUrl) => imageUrl.trim()).filter(Boolean);
+    }
     if (contactEmail !== undefined) club.contactEmail = contactEmail;
     if (meetingSchedule !== undefined) club.meetingSchedule = meetingSchedule;
     if (requirements !== undefined) club.requirements = requirements;
