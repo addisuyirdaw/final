@@ -464,7 +464,7 @@ export function MyClubsPage() {
                         to={`/clubs/${clubId}#apply-section`}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 transition-colors"
                       >
-                        <span>Re-apply</span>
+                        <span>Apply Again</span>
                       </Link>
                     )}
                   </div>

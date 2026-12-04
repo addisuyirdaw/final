@@ -23,6 +23,7 @@ const Clubs = lazyNamed(() => import("./components/Pages/Clubs"), "Clubs");
 const ClubProfilePage = lazyNamed(() => import("./components/Clubs/ClubProfilePage"), "ClubProfilePage");
 const ClubManagePage = lazyNamed(() => import("./components/Clubs/Manage/ClubManagePage"), "ClubManagePage");
 const MyClubsPage = lazyNamed(() => import("./components/Clubs/MyClubsPage"), "MyClubsPage");
+const MyCertificatesPage = lazyNamed(() => import("./components/Pages/MyCertificatesPage"), "MyCertificatesPage");
 const NotificationsPage = lazyNamed(() => import("./components/Pages/NotificationsPage"), "NotificationsPage");
 const Elections = lazyNamed(() => import("./components/Pages/Elections"), "Elections");
 const Services = lazyNamed(() => import("./components/Pages/Services"), "Services");
@@ -201,6 +202,18 @@ function AppContent() {
               ) : (
                 <ProtectedRoute>
                   <MyClubsPage />
+                </ProtectedRoute>
+              )
+            }
+          />
+          <Route
+            path="/my-certificates"
+            element={
+              IS_MAINTENANCE_MODE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <ProtectedRoute>
+                  <MyCertificatesPage />
                 </ProtectedRoute>
               )
             }

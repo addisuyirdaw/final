@@ -1,4 +1,5 @@
 const { body, validationResult } = require('express-validator');
+const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 
 // Handle validation errors (never log sensitive credential fields)
 const handleValidationErrors = (req, res, next) => {
@@ -89,7 +90,7 @@ const validateClub = [
     .notEmpty()
     .withMessage('Club description is required'),
   body('category')
-    .isIn(['Academic', 'Sports', 'Cultural', 'Technology', 'Service', 'Arts', 'Religious', 'Professional', 'Social', 'Other'])
+    .isIn(CLUB_CATEGORIES)
     .withMessage('Please select a valid club category'),
   handleValidationErrors
 ];

@@ -1,16 +1,32 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const Post = require('../models/Post');
-const { protect, adminOnly, optionalAuth } = require('../middleware/auth');
+const { protect, adminOnly, optionalAuth, isElevatedAdmin } = require('../middleware/auth');
 const { validatePost } = require('../middleware/validation');
 
 const router = express.Router();
+
+const serializePublicPost = (post) => {
+  const postData = post.toObject();
+  if (postData.type === 'Directive') {
+    postData.author = null;
+    postData.comments = postData.comments.map(({ _id, content, createdAt }) => ({
+      _id,
+      content,
+      createdAt
+    }));
+    postData.likes = postData.likes.map(({ likedAt }) => ({ likedAt }));
+    postData.attendees = [];
+  }
+  return postData;
+};
 
 // @desc    Get all posts
 // @route   GET /api/posts
 // @access  Public
 router.get('/', optionalAuth, async (req, res) => {
   try {
+    const canViewInternalAttribution = isElevatedAdmin(req.user);
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
     const skip = (page - 1) * limit;
@@ -38,13 +54,17 @@ router.get('/', optionalAuth, async (req, res) => {
       ];
     }
 
-    const posts = await Post.find(query)
-      .populate('author', 'name email role')
+    let posts = await Post.find(query)
+      .populate('author', canViewInternalAttribution ? 'name email role' : 'name -_id')
       .populate('comments.user', 'name email')
       .populate('likes.user', 'name email')
       .sort({ isPinned: -1, date: -1 })
       .skip(skip)
       .limit(limit);
+
+    if (!canViewInternalAttribution) {
+      posts = posts.map(serializePublicPost);
+    }
 
     const total = await Post.countDocuments(query);
 
@@ -143,6 +163,7 @@ router.get('/stats/overview', protect, adminOnly, async (req, res) => {
 // @access  Public
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
+    const canViewInternalAttribution = isElevatedAdmin(req.user);
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(404).json({
         success: false,
@@ -151,7 +172,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     const post = await Post.findById(req.params.id)
-      .populate('author', 'name email role')
+      .populate('author', canViewInternalAttribution ? 'name email role' : 'name -_id')
       .populate('comments.user', 'name email')
       .populate('likes.user', 'name email')
       .populate('attendees', 'name email studentId');
@@ -176,7 +197,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     return res.json({
       success: true,
-      post
+      post: canViewInternalAttribution ? post : serializePublicPost(post)
     });
   } catch (error) {
     console.error('Get post error:', error);

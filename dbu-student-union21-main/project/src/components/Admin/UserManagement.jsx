@@ -35,6 +35,7 @@ export function UserManagement() {
   const { user: currentUser } = useAuth();
   const isSuperAdmin = Boolean(
     currentUser &&
+      currentUser.role !== "campus_admin" &&
       (currentUser.role === "admin" ||
         currentUser.role === "system_admin" ||
         currentUser.isAdmin === true ||

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 
 const eventSchema = new mongoose.Schema({
   title: {
@@ -113,7 +114,7 @@ const clubSchema = new mongoose.Schema({
   category: {
     type: String,
     required: [true, 'Please select a category'],
-    enum: ['Academic', 'Sports', 'Cultural', 'Technology', 'Service', 'Arts', 'Religious', 'Professional', 'Social', 'Other']
+    enum: CLUB_CATEGORIES
   },
   campus: {
     type: String,

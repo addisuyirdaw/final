@@ -1,36 +1,12 @@
 /** @format */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Vote, Users, MessageSquare, Building, ArrowRight, ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
+import { Vote, Users, MessageSquare, Building, ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { motion } from "framer-motion";
 import { apiService, API_ORIGIN as CAROUSEL_API_BASE } from "../../services/api";
 import "../../app.css";
-
-const getProfessionalAuthor = (role) => {
-	switch (role) {
-		case "system_admin":
-			return "IT Systems Operations";
-		case "president":
-		case "president_admin":
-			return "Office of the President";
-		case "club_admin":
-		case "clubs_coordinator":
-			return "Clubs Coordination Office";
-		default:
-			return "University Administration";
-	}
-};
-
-// Strip technical system account names from public display
-const TECHNICAL_NAME_PATTERN = /^(system\s*admin|club\s*admin|president\s*admin|admin|moderator|superuser|super\s*admin|clubs\s*coordinator|academic\s*affairs|council\s*president|council\s*secretary)$/i;
-
-const sanitizeAuthorName = (name) => {
-	if (!name) return 'University Leadership';
-	if (TECHNICAL_NAME_PATTERN.test(name.trim())) return 'University Leadership';
-	return name;
-};
 
 export const Home = () => {
 	const { user } = useAuth();
@@ -46,7 +22,8 @@ export const Home = () => {
 	const scrollToSection = (id) => {
 		const el = document.getElementById(id);
 		if (el) {
-			el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			el.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
 		}
 	};
 	const [announcements, setAnnouncements] = useState([]);
@@ -55,10 +32,11 @@ export const Home = () => {
 	const [eventsLoading, setEventsLoading] = useState(true);
 	const [eventsError, setEventsError] = useState(false);
 	const [isLoadingStats, setIsLoadingStats] = useState(true);
+	const [statsError, setStatsError] = useState(false);
 	const [stats, setStats] = useState({
-		activeStudents: "0",
-		clubs: "0",
-		serviceBranches: "0"
+		activeStudents: null,
+		clubs: null,
+		serviceBranches: null
 	});
 	const [showElectionModal, setShowElectionModal] = useState(false);
 	const [showClubModal, setShowClubModal] = useState(false);
@@ -113,19 +91,19 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	{
 		id: "default-slide-1",
 		image: "/images/main_campus_entrance.png",
-		caption: "Welcome to Debre Berhan University Student Union Portal",
+		caption: "",
 		isDynamic: false,
 	},
 	{
 		id: "default-slide-2",
 		image: "/image.png/building..jpg",
-		caption: "Unity, Diversity, and Excellence across Campus Life",
+		caption: "",
 		isDynamic: false,
 	},
 	{
 		id: "default-slide-3",
 		image: "/image.png/5976613440006589280.jpg",
-		caption: "Empowering Student Leaders & Academic Growth",
+		caption: "",
 		isDynamic: false,
 	},
 ];
@@ -134,7 +112,11 @@ const DEFAULT_CAROUSEL_SLIDES = [
 	const [currentSlide, setCurrentSlide] = useState(0);
 	const [carouselSlides, setCarouselSlides] = useState(DEFAULT_CAROUSEL_SLIDES);
 	const [carouselLoading, setCarouselLoading] = useState(true);
-	const [loadedImages, setLoadedImages] = useState({});
+	const [isCarouselPaused, setIsCarouselPaused] = useState(false);
+	const [isCarouselHovered, setIsCarouselHovered] = useState(false);
+	const [isCarouselFocused, setIsCarouselFocused] = useState(false);
+	const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+	const touchStartX = useRef(null);
 
 	const loadUpcomingEvents = useCallback(async () => {
 		setEventsLoading(true);
@@ -158,22 +140,21 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			const posts = await apiService.getPosts({ type: 'Directive' });
 			const directivesArray = Array.isArray(posts) ? posts : (posts?.posts || posts?.data || []);
 			
-			if (directivesArray && directivesArray.length > 0) {
-				const mappedSlides = directivesArray.map((d, i) => {
-					let imageUrl = d.image || '';
+			const slidesWithImages = directivesArray.filter((directive) => directive.image);
+			if (slidesWithImages.length > 0) {
+				const mappedSlides = slidesWithImages.map((d, i) => {
+					let imageUrl = d.image;
 					if (imageUrl) {
 						if (!imageUrl.startsWith('http') && !imageUrl.startsWith('https')) {
 							const normalizedPath = imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`;
 							imageUrl = `${CAROUSEL_API_BASE}${normalizedPath}`;
 						}
-					} else {
-						imageUrl = "/image.png/building..jpg";
 					}
 					return {
 						id: d._id || `slide-${i}`,
 						dbId: d._id,
 						image: imageUrl,
-						caption: d.title || '',
+						caption: d.title?.trim() || '',
 						isDynamic: true
 					};
 				});
@@ -214,30 +195,60 @@ const DEFAULT_CAROUSEL_SLIDES = [
 
 
 	useEffect(() => {
-		if (carouselSlides.length === 0) return;
-		const timer = setInterval(() => {
-			setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
-		}, 5000);
-		return () => clearInterval(timer);
+		const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+		const updateReducedMotion = () => setPrefersReducedMotion(mediaQuery.matches);
+		updateReducedMotion();
+		mediaQuery.addEventListener("change", updateReducedMotion);
+		return () => mediaQuery.removeEventListener("change", updateReducedMotion);
+	}, []);
+
+	useEffect(() => {
+		setCurrentSlide((current) => carouselSlides.length ? current % carouselSlides.length : 0);
 	}, [carouselSlides.length]);
 
-	const nextSlide = () => setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
-	const prevSlide = () => setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
+	useEffect(() => {
+		if (carouselSlides.length < 2 || isCarouselPaused || isCarouselHovered || isCarouselFocused || prefersReducedMotion) return;
+		const timer = setInterval(() => {
+			setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
+		}, 7000);
+		return () => clearInterval(timer);
+	}, [carouselSlides.length, isCarouselPaused, isCarouselHovered, isCarouselFocused, prefersReducedMotion]);
 
-	// Admin: delete a dynamic carousel slide from the homepage
-	const deleteCarouselSlide = useCallback(async (dbId) => {
-		if (!window.confirm('Remove this slide/directive from the carousel?')) return;
-		try {
-			await apiService.deleteDirective(dbId);
-			setCarouselSlides(prev => prev.filter(s => s.dbId !== dbId));
-			setCurrentSlide(0);
-			if (typeof loadData === 'function') {
-				loadData();
-			}
-		} catch (err) {
-			console.error('Failed to delete directive slide:', err);
+	const nextSlide = () => {
+		setIsCarouselPaused(true);
+		setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
+	};
+	const prevSlide = () => {
+		setIsCarouselPaused(true);
+		setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
+	};
+	const selectSlide = (index) => {
+		setIsCarouselPaused(true);
+		setCurrentSlide(index);
+	};
+
+	const handleCarouselKeyDown = (event) => {
+		if (event.key === "ArrowRight") {
+			event.preventDefault();
+			nextSlide();
+		} else if (event.key === "ArrowLeft") {
+			event.preventDefault();
+			prevSlide();
 		}
-	}, []);
+	};
+
+	const handleTouchStart = (event) => {
+		touchStartX.current = event.changedTouches[0].clientX;
+	};
+
+	const handleTouchEnd = (event) => {
+		if (touchStartX.current === null) return;
+		const touchDistance = event.changedTouches[0].clientX - touchStartX.current;
+		touchStartX.current = null;
+		if (Math.abs(touchDistance) < 50) return;
+		if (touchDistance < 0) nextSlide();
+		else prevSlide();
+	};
 
 	useEffect(() => {
 		loadData();
@@ -277,16 +288,18 @@ const DEFAULT_CAROUSEL_SLIDES = [
 				]);
 
 				setStats({
-					activeStudents: userStats?.total?.toLocaleString() || "0",
-					clubs: clubStats?.total?.toString() || "0",
-					serviceBranches: branchData?.count?.toString() || "0"
+					activeStudents: userStats?.total == null ? null : userStats.total.toLocaleString(),
+					clubs: clubStats?.total == null ? null : clubStats.total.toString(),
+					serviceBranches: branchData?.count == null ? null : branchData.count.toString()
 				});
+				setStatsError(false);
 			} catch (statError) {
 				console.error('Error loading stats:', statError);
-				// Keep defaults or set to fallback values
+				setStatsError(true);
 			}
 		} catch (error) {
 			console.error('Error loading general data:', error);
+			setStatsError(true);
 		} finally {
 			setIsLoadingStats(false);
 		}
@@ -296,18 +309,18 @@ const DEFAULT_CAROUSEL_SLIDES = [
 		{
 			icon: Vote,
 			title: "Democratic Elections",
-			description: "Participate in secure, transparent student elections",
+			description: "View elections and participate when voting is open",
 			link: "/elections",
 			onLearnMore: () => setShowElectionModal(true),
-			longDescription: "Our democratic election system empowers every student to have a voice in shaping university governance. Through secure online voting, you can elect student representatives, club leaders, and union officials. The platform ensures transparency with real-time results and maintains the integrity of each vote through advanced security measures."
+			longDescription: "View election information and participate when voting is open. Sign in to access election features available to your account."
 		},
 		{
 			icon: Users,
 			title: "Student Clubs",
-			description: "Join or create clubs and associations",
+			description: "Browse student clubs and membership information",
 			link: "/clubs",
 			onLearnMore: () => setShowClubModal(true),
-			longDescription: "Student clubs are the heart of campus life at DBU. Whether you're interested in academics, sports, culture, technology, or service, there's a club for you. Join existing clubs to connect with like-minded peers or start your own to pursue new interests. Each club receives support, resources, and opportunities to organize events and activities."
+			longDescription: "Browse student clubs, review their information, and apply to join an organization."
 		},
 		{
 			icon: MessageSquare,
@@ -315,7 +328,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			description: "Submit complaints and track their resolution",
 			link: "/complaints",
 			onLearnMore: () => setShowConcernsModal(true),
-			longDescription: "Your concerns matter. Our complaint management system provides a direct channel to raise issues about academic matters, facilities, housing, dining services, or any other campus-related concerns. Each complaint is tracked with a unique case ID, assigned to the relevant department, and you can monitor the progress until resolution. We're committed to addressing your concerns promptly and effectively."
+			longDescription: "Submit a complaint about a university or campus issue and check the available updates on its status."
 		},
 		{
 			icon: Building,
@@ -323,7 +336,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			description: "Access specialized services from different branches",
 			link: "/services",
 			onLearnMore: () => setShowServicesModal(true),
-			longDescription: "The Student Union operates through specialized branches, each dedicated to a specific aspect of student life. Our branches include Academic Affairs, Housing Services, Dining Services, Facilities Management, Health & Wellness, Career Services, and more. Each branch has dedicated staff and representatives ready to assist you with services, answer questions, and address concerns in their respective areas."
+			longDescription: "Find the service branches and support information listed in the directory."
 		},
 	];
 
@@ -342,156 +355,124 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			{/* Hero Carousel Section — only for guests */}
 			{!user && (
 				<section 
-					className="relative w-full h-[480px] sm:h-[540px] lg:h-[600px] min-h-[460px] max-h-[640px] aspect-[16/9] md:aspect-[21/9] overflow-hidden bg-slate-900"
+					className="relative h-[clamp(260px,36vw,460px)] w-full overflow-hidden bg-slate-900"
 					aria-label="Campus Highlights Carousel"
+					aria-roledescription="carousel"
+					onPointerEnter={() => setIsCarouselHovered(true)}
+					onPointerLeave={() => setIsCarouselHovered(false)}
+					onFocusCapture={() => setIsCarouselFocused(true)}
+					onBlurCapture={(event) => {
+						if (!event.currentTarget.contains(event.relatedTarget)) setIsCarouselFocused(false);
+					}}
+					onKeyDown={handleCarouselKeyDown}
+					onTouchStart={handleTouchStart}
+					onTouchEnd={handleTouchEnd}
 				>
-					{/* Skeleton Shimmer Loader while initial carousel slides are resolving */}
 					{carouselLoading && (
-						<div className="absolute inset-0 z-20 pointer-events-none bg-slate-900">
-							<div className="w-full h-full animate-pulse bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 absolute inset-0" />
+						<div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900 text-sm text-white/80" role="status">
+							Loading campus images
 						</div>
 					)}
 
-					{carouselSlides.map((slide, index) => {
-						const isFirstSlide = index === 0;
-						const isLoaded = loadedImages[slide.id] || false;
-						const isActive = currentSlide === index;
+					{carouselSlides[currentSlide] && (
+						<motion.div
+							key={carouselSlides[currentSlide].id}
+							initial={{ opacity: 0 }}
+							animate={{ opacity: 1 }}
+							transition={{ duration: prefersReducedMotion ? 0 : 0.35 }}
+							className="absolute inset-0"
+							role="group"
+							aria-roledescription="slide"
+							aria-label={`${currentSlide + 1} of ${carouselSlides.length}`}
+						>
+							<img
+								src={carouselSlides[currentSlide].image}
+								alt=""
+								width="1920"
+								height="1080"
+								loading="eager"
+								fetchPriority={currentSlide === 0 ? "high" : "auto"}
+								decoding="async"
+								onError={(event) => {
+									event.currentTarget.onerror = null;
+									event.currentTarget.src = "/images/main_campus_entrance.png";
+								}}
+								className="absolute inset-0 h-full w-full object-contain"
+							/>
+							{carouselSlides[currentSlide].caption && (
+								<div className="absolute inset-x-0 bottom-12 bg-slate-950/70 px-16 py-3 text-center text-white">
+									<p className="mx-auto max-w-3xl text-sm font-medium sm:text-base line-clamp-2">
+										{carouselSlides[currentSlide].caption}
+									</p>
+								</div>
+							)}
+						</motion.div>
+					)}
 
-						return (
-							<motion.div
-								key={slide.id}
-								initial={{ opacity: 0 }}
-								animate={{ opacity: isActive ? 1 : 0 }}
-								transition={{ duration: 0.8 }}
-								className={`absolute inset-0 z-0 bg-slate-900 ${isActive ? 'pointer-events-auto' : 'pointer-events-none'}`}
-							>
-								{/* Placeholder Shimmer for this specific slide until image finishes loading */}
-								{!isLoaded && (
-									<div className="absolute inset-0 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 animate-pulse" />
-								)}
-
-								{/* Blurred fill background */}
-								<img
-									src={slide.image}
-									alt=""
-									aria-hidden="true"
-									width="1920"
-									height="1080"
-									loading={isFirstSlide ? "eager" : "lazy"}
-									fetchPriority={isFirstSlide ? "high" : "low"}
-									decoding="async"
-									onLoad={() => setLoadedImages((prev) => ({ ...prev, [slide.id]: true }))}
-									onError={(e) => {
-										e.target.onerror = null;
-										e.target.src = "/image.png/building..jpg";
-										setLoadedImages((prev) => ({ ...prev, [slide.id]: true }));
-									}}
-									className={`absolute inset-0 w-full h-full object-cover scale-110 blur-xl transition-all duration-1000 ${
-										isLoaded ? 'opacity-80' : 'opacity-0'
-									}`}
-									style={{
-										transform: isActive ? 'scale(1.15)' : 'scale(1.1)',
-										filter: 'brightness(1.3) contrast(1.05) saturate(1.2)',
-									}}
-								/>
-
-								{/* Subtle bottom gradient to ensure carousel controls and indicators remain crisp without obscuring the photo */}
-								<div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/60 to-transparent pointer-events-none z-10" />
-
-								{/* Main clear image with explicit aspect ratio attributes and priority preloading on first slide */}
-								<img
-									src={slide.image}
-									alt={slide.caption || `Campus Highlight Slide ${index + 1}`}
-									width="1920"
-									height="1080"
-									loading={isFirstSlide ? "eager" : "lazy"}
-									fetchPriority={isFirstSlide ? "high" : "low"}
-									decoding="async"
-									onLoad={() => setLoadedImages((prev) => ({ ...prev, [slide.id]: true }))}
-									onError={(e) => {
-										e.target.onerror = null;
-										e.target.src = "/images/main_campus_entrance.png";
-										setLoadedImages((prev) => ({ ...prev, [slide.id]: true }));
-									}}
-									className={`absolute inset-0 w-full h-full object-contain transition-all duration-700 ${
-										isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-									}`}
-									style={{
-										transform: isActive ? 'scale(1.02)' : 'scale(1)',
-										filter: 'brightness(1.1) contrast(1.05) saturate(1.1)',
-									}}
-								/>
-
-								{/* Admin delete button — only on dynamic (uploaded) slides */}
-								{slide.isDynamic && (user?.isAdmin || ['admin', 'system_admin', 'council_president'].includes(user?.role)) && (
-									<button
-										onClick={() => deleteCarouselSlide(slide.dbId)}
-										title="Remove this slide"
-										className="absolute top-4 right-4 z-30 flex items-center gap-1.5 bg-red-600/90 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg transition-all backdrop-blur-sm cursor-pointer"
-									>
-										<Trash2 className="w-3.5 h-3.5" /> Remove Slide
-									</button>
-								)}
-							</motion.div>
-						);
-					})}
-
-					{/* Carousel Navigation Arrows */}
 					<button 
 						onClick={prevSlide}
-						className="absolute left-4 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-4 rounded-full bg-black/40 hover:bg-black/70 text-white transition-all backdrop-blur-md shadow-lg cursor-pointer"
-						aria-label="Previous Slide"
+						className="absolute left-3 top-1/2 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+						aria-label="Previous slide"
 					>
-						<ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" />
+						<ChevronLeft className="h-6 w-6" />
 					</button>
 					<button 
 						onClick={nextSlide}
-						className="absolute right-4 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-4 rounded-full bg-black/40 hover:bg-black/70 text-white transition-all backdrop-blur-md shadow-lg cursor-pointer"
-						aria-label="Next Slide"
+						className="absolute right-3 top-1/2 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+						aria-label="Next slide"
 					>
-						<ChevronRight className="w-6 h-6 sm:w-8 sm:h-8" />
+						<ChevronRight className="h-6 w-6" />
 					</button>
 
-					{/* Carousel Indicators */}
-					<div className="absolute bottom-6 sm:bottom-8 left-1/2 -translate-x-1/2 z-20 flex gap-2.5">
+					<div className="absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
 						{carouselSlides.map((_, index) => (
 							<button
 								key={index}
-								onClick={() => setCurrentSlide(index)}
-								className={`transition-all duration-300 rounded-full cursor-pointer ${
-									currentSlide === index 
-									? 'w-8 h-2.5 bg-blue-500 shadow-md shadow-blue-500/50' 
-									: 'w-2.5 h-2.5 bg-white/40 hover:bg-white/80'
-								}`}
+								onClick={() => selectSlide(index)}
+								className="flex h-11 w-11 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
 								aria-label={`Go to slide ${index + 1}`}
-							/>
+								aria-current={currentSlide === index ? "true" : undefined}
+							>
+								<span className={`h-3 w-3 rounded-full border border-white ${
+									currentSlide === index ? "bg-white" : "bg-slate-900/50 hover:bg-white/70"
+								}`} />
+							</button>
 						))}
+						<button
+							type="button"
+							onClick={() => {
+								setIsCarouselPaused((paused) => !paused);
+								setIsCarouselFocused(false);
+							}}
+							disabled={prefersReducedMotion || carouselSlides.length < 2}
+							className="ml-1 flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/70 text-white hover:bg-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-60"
+							aria-label={prefersReducedMotion ? "Automatic rotation disabled by reduced motion preference" : isCarouselPaused ? "Start automatic slide rotation" : "Pause automatic slide rotation"}
+						>
+							{isCarouselPaused || prefersReducedMotion ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+						</button>
 					</div>
 				</section>
 			)}
 
 			{/* Hero Action Bar — Buttons below carousel, guests only */}
 			{!user && (
-				<div className="bg-gradient-to-r from-blue-700 to-blue-900 py-5 px-4">
+				<div className="bg-blue-900 py-5 px-4">
 					<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
 						<div className="text-white text-center sm:text-left">
-							<h3 className="font-bold text-lg text-white">DBU Campus Life & Leadership Portal</h3>
-							<p className="text-blue-200 text-sm">Your unified gateway to student governance, campus services, and organization directories.</p>
+							<h3 className="font-bold text-lg text-white">TemariNet Student Union Portal</h3>
+							<p className="mx-auto max-w-[16rem] text-sm text-blue-100 sm:mx-0">Browse student clubs, events, services and official updates.</p>
 						</div>
-						<div className="flex flex-row gap-3">
+						<div className="flex w-full max-w-[16rem] flex-col gap-3 sm:w-auto sm:max-w-none sm:flex-row">
 							<Link
 								to="/register"
-								className="bg-white text-blue-700 px-7 py-3 rounded-xl font-bold shadow-lg cursor-pointer whitespace-nowrap">
+								className="bg-white text-blue-800 px-6 py-3 rounded-lg font-semibold cursor-pointer whitespace-nowrap hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-blue-900">
 								Create Student Account
 							</Link>
-							<motion.button
-								whileHover={{ scale: 1.03, boxShadow: '0 0 16px rgba(255,255,255,0.2)' }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+							<button
 								onClick={() => scrollToSection('leadership')}
-								className="bg-transparent border-2 border-white text-white px-7 py-3 rounded-xl font-bold cursor-pointer whitespace-nowrap hover:bg-white/10">
+								className="border border-white px-6 py-3 rounded-lg font-semibold text-white cursor-pointer whitespace-nowrap hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
 								Learn More
-							</motion.button>
+							</button>
 						</div>
 					</div>
 				</div>
@@ -507,7 +488,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 									<span className="w-2 h-8 bg-red-700 rounded-full inline-block"></span>
 									Official Directives
 								</h2>
-								<p className="text-gray-600 mt-1">High-priority updates from University Leadership</p>
+								<p className="text-gray-600 mt-1">Official notices and updates.</p>
 							</div>
 							{user && (user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true) && (
 								<button className="mt-4 md:mt-0 bg-red-700 text-white px-6 py-2 rounded-lg font-medium hover:bg-red-800 transition-colors">
@@ -525,32 +506,12 @@ const DEFAULT_CAROUSEL_SLIDES = [
 										postImage = `${CAROUSEL_API_BASE}${normalizedPath}`;
 									}
 									
-									const authorName = sanitizeAuthorName(dir.author?.name);
-									const authorRole = getProfessionalAuthor(dir.author?.role);
-									const authorImg = dir.author?.profileImage || '';
-
 									return (
-										<div key={dir._id} className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-											<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-												<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-											</div>
-											<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-												<img 
-													src={authorImg} 
-													className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" 
-													alt="Author" 
-													onError={(e) => { 
-														e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(authorName)}&background=FFF0F0&color=991B1B&size=48`;
-													}} 
-												/>
-												<div>
-													<h4 className="font-bold text-gray-900">{authorName}</h4>
-													<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">{authorRole}</p>
-												</div>
-											</div>
+										<div key={dir._id} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
+											<p className="mb-3 text-xs font-semibold uppercase tracking-wide text-red-700">Official Announcement</p>
 											{postImage && (
-												<div className="mb-4 rounded-lg overflow-hidden border border-gray-100 max-h-60 flex items-center justify-center bg-gray-50">
-													<img src={postImage} alt={dir.title} className="w-full h-full object-cover" />
+												<div className="mb-4 overflow-hidden rounded-lg border border-slate-100 bg-slate-50">
+													<img src={postImage} alt="" loading="lazy" className="max-h-60 w-full object-contain" />
 												</div>
 											)}
 											<h3 className="text-xl font-bold text-gray-900 mb-2">{dir.title}</h3>
@@ -561,6 +522,11 @@ const DEFAULT_CAROUSEL_SLIDES = [
 													<MessageSquare className="w-4 h-4" /> Save / Acknowledge
 												</button>
 											</div>
+											{dir.date && (
+												<p className="mt-3 text-xs text-slate-500">
+													Published {new Date(dir.date).toLocaleDateString(undefined, { dateStyle: "medium" })}
+												</p>
+											)}
 										</div>
 									);
 								})
@@ -578,6 +544,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			)}
 
 			{/* Stats Section */}
+			{isLoadingStats || (!statsError && statsArray.some((stat) => stat.number !== null)) ? (
 			<section className="py-16 bg-white">
 				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
 					<div className="grid grid-cols-1 sm:grid-cols-3 gap-8">
@@ -597,6 +564,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 					</div>
 				</div>
 			</section>
+			) : null}
 
 			{/* Features Section */}
 			<section id="services-section" className="py-20 bg-gray-50">
@@ -605,9 +573,8 @@ const DEFAULT_CAROUSEL_SLIDES = [
 						<h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
 							Our Services
 						</h2>
-						<p className="text-xl text-gray-600 max-w-3xl mx-auto">
-							Comprehensive services designed to enhance your university
-							experience
+						<p className="text-base text-gray-600 max-w-3xl mx-auto">
+						Explore the main services available through the student union portal.
 						</p>
 					</div>
 
@@ -644,7 +611,7 @@ const DEFAULT_CAROUSEL_SLIDES = [
 					<div className="flex flex-col md:flex-row items-center justify-between mb-8">
 						<div>
 							<h2 className="text-3xl font-bold text-gray-900 mb-2">Upcoming Club Events</h2>
-							<p className="text-gray-600">Discover what's happening across all 11 campus clubs.</p>
+							<p className="text-gray-600">See upcoming events published by student clubs.</p>
 						</div>
 						<Link to="/events" className="mt-4 md:mt-0 inline-flex items-center justify-center rounded-lg border border-blue-600 px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
 							Explore all events
@@ -666,10 +633,13 @@ const DEFAULT_CAROUSEL_SLIDES = [
 								<article key={event._id || event.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
 									<p className="text-xs font-semibold uppercase tracking-wide text-blue-700">{event.club?.name || "Campus event"}</p>
 									<h3 className="mt-2 text-lg font-bold text-slate-900">{event.title}</h3>
-									<p className="mt-2 text-sm text-slate-600">
-										{event.date ? new Date(event.date).toLocaleDateString(undefined, { dateStyle: "medium" }) : "Date to be announced"}
-										{event.location ? ` · ${event.location}` : ""}
-									</p>
+									{(event.date || event.location) && (
+										<p className="mt-2 text-sm text-slate-600">
+											{event.date ? new Date(event.date).toLocaleDateString(undefined, { dateStyle: "medium" }) : ""}
+											{event.date && event.location ? " · " : ""}
+											{event.location || ""}
+										</p>
+									)}
 									{event.description && <p className="mt-3 text-sm text-slate-600 line-clamp-3">{event.description}</p>}
 								</article>
 							))
@@ -690,84 +660,72 @@ const DEFAULT_CAROUSEL_SLIDES = [
 							Leadership &amp; Administration
 						</h2>
 						<p className="text-lg text-gray-600 max-w-2xl mx-auto">
-							Meet the dedicated teams guiding Debre Berhan University's student affairs, services, and campus life.
+							View the university's leadership and student service directories.
 						</p>
 					</div>
 
 					<div className={`grid grid-cols-1 sm:grid-cols-2 ${user ? "lg:grid-cols-3" : "lg:grid-cols-4"} gap-6`}>
 						{/* University Executives */}
 						{!user && (
-							<motion.div
-								initial={{ opacity: 0, y: 20 }}
-								animate={{ opacity: 1, y: 0 }}
-								transition={{ delay: 0 }}
-								className="group bg-gradient-to-br from-sky-50 to-blue-100 border border-sky-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-								onClick={() => navigate('/executives')}
+							<Link
+								to="/executives"
+								className="group flex flex-col items-start gap-4 rounded-xl border border-slate-200 bg-white p-6 transition-colors hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
 							>
-								<div className="w-12 h-12 bg-sky-700 rounded-xl flex items-center justify-center text-white text-2xl shadow">🏛</div>
+								<div className="flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100 text-sky-800"><Building className="h-6 w-6" aria-hidden="true" /></div>
 								<div>
-									<h3 className="text-lg font-extrabold text-sky-900 mb-1">University Executives</h3>
-									<p className="text-sky-800 text-sm">Dean, Vice Deans, and senior administrative leadership of the student affairs office.</p>
+									<h3 className="mb-1 text-lg font-bold text-slate-900">University Executives</h3>
+									<p className="text-sm text-slate-600">View university executives and their published profiles.</p>
 								</div>
-								<span className="mt-auto text-sky-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
+								<span className="mt-auto flex items-center gap-1 text-sm font-semibold text-sky-700 group-hover:gap-2">
 									View Directory <ArrowRight className="w-4 h-4" />
 								</span>
-							</motion.div>
+							</Link>
 						)}
 
 						{/* Student Union */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.08 }}
-							className="group bg-gradient-to-br from-blue-50 to-indigo-100 border border-blue-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/student-union')}
+						<Link
+							to="/student-union"
+							className="group flex flex-col items-start gap-4 rounded-xl border border-slate-200 bg-white p-6 transition-colors hover:border-blue-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
 						>
-							<div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🗳</div>
+							<div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100 text-blue-700"><Vote className="h-6 w-6" aria-hidden="true" /></div>
 							<div>
-								<h3 className="text-lg font-extrabold text-blue-900 mb-1">Student Union</h3>
-								<p className="text-blue-800 text-sm">Elected student representatives leading union activities, campus governance, and student rights.</p>
+								<h3 className="mb-1 text-lg font-bold text-slate-900">Student Union</h3>
+								<p className="text-sm text-slate-600">Browse student union representatives and leadership information.</p>
 							</div>
-							<span className="mt-auto text-blue-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
+							<span className="mt-auto flex items-center gap-1 text-sm font-semibold text-blue-700 group-hover:gap-2">
 								View Directory <ArrowRight className="w-4 h-4" />
 							</span>
-						</motion.div>
+						</Link>
 
 						{/* Student Services */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.16 }}
-							className="group bg-gradient-to-br from-rose-50 to-pink-100 border border-rose-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/student-services')}
+						<Link
+							to="/student-services"
+							className="group flex flex-col items-start gap-4 rounded-xl border border-slate-200 bg-white p-6 transition-colors hover:border-rose-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
 						>
-							<div className="w-12 h-12 bg-rose-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🤝</div>
+							<div className="flex h-12 w-12 items-center justify-center rounded-xl bg-rose-100 text-rose-700"><MessageSquare className="h-6 w-6" aria-hidden="true" /></div>
 							<div>
-								<h3 className="text-lg font-extrabold text-rose-900 mb-1">Student Services</h3>
-								<p className="text-rose-800 text-sm">Guidance counselors, psychologists, and support staff dedicated to student wellbeing.</p>
+								<h3 className="mb-1 text-lg font-bold text-slate-900">Student Services</h3>
+								<p className="text-sm text-slate-600">Find student support contacts listed by the university.</p>
 							</div>
-							<span className="mt-auto text-rose-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
+							<span className="mt-auto flex items-center gap-1 text-sm font-semibold text-rose-700 group-hover:gap-2">
 								View Directory <ArrowRight className="w-4 h-4" />
 							</span>
-						</motion.div>
+						</Link>
 
 						{/* Dormitory Management */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.24 }}
-							className="group bg-gradient-to-br from-emerald-50 to-green-100 border border-emerald-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/dormitory-management')}
+						<Link
+							to="/dormitory-management"
+							className="group flex flex-col items-start gap-4 rounded-xl border border-slate-200 bg-white p-6 transition-colors hover:border-emerald-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
 						>
-							<div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🏠</div>
+							<div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700"><Building className="h-6 w-6" aria-hidden="true" /></div>
 							<div>
-								<h3 className="text-lg font-extrabold text-emerald-900 mb-1">Dormitory Management</h3>
-								<p className="text-emerald-800 text-sm">Housing supervisors and accommodation coordinators managing student residential life.</p>
+								<h3 className="mb-1 text-lg font-bold text-slate-900">Dormitory Management</h3>
+								<p className="text-sm text-slate-600">Browse accommodation support contacts.</p>
 							</div>
-							<span className="mt-auto text-emerald-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
+							<span className="mt-auto flex items-center gap-1 text-sm font-semibold text-emerald-700 group-hover:gap-2">
 								View Directory <ArrowRight className="w-4 h-4" />
 							</span>
-						</motion.div>
+						</Link>
 					</div>
 				</div>
 			</section>
@@ -780,8 +738,8 @@ const DEFAULT_CAROUSEL_SLIDES = [
 						<h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
 							Latest Announcements
 						</h2>
-						<p className="text-xl text-gray-600 max-w-3xl mx-auto">
-							Stay up to date with the latest news and updates from university leadership.
+						<p className="text-base text-gray-600 max-w-3xl mx-auto">
+						Read recent news and announcements published on the portal.
 						</p>
 					</div>
 
@@ -812,14 +770,13 @@ const DEFAULT_CAROUSEL_SLIDES = [
 			</section>
 
 
-			<section className="py-20 bg-gradient-to-r from-blue-700 to-blue-500 text-white">
+			<section className="py-16 bg-blue-900 text-white">
 				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
 					<h2 className="text-3xl md:text-4xl font-bold mb-4">
-						Join the Student Affairs Community
+						Access your student account
 					</h2>
-					<p className="text-xl text-blue-100 mb-8 max-w-3xl mx-auto">
-						Make your voice heard, drive change, and enhance your university
-						experience
+					<p className="text-base text-blue-100 mb-8 max-w-3xl mx-auto">
+						Sign in to access student services and account features.
 					</p>
 					{!user && (
 						<Link

@@ -53,23 +53,9 @@ export function Footer({ compact = false }) {
 							</div>
 						</div>
 						<p className="text-gray-400 mb-4">
-							TemariNet is the unified gateway to student governance, campus services, club ecosystems, and student life at Debre Berhan University.
+							Find student clubs, events, services and official updates from Debre Berhan University Student Union.
 						</p>
 
-						<div className="flex space-x-3">
-							<a href="#" className="hover:text-blue-200">
-								<i class="fab fa-facebook"></i>
-							</a>
-							<a href="#" className="hover:text-blue-200">
-								<i class="fab fa-telegram"></i>
-							</a>
-							<a href="#" className="hover:text-blue-200">
-								<i class="fab fa-instagram"></i>
-							</a>
-							<a href="#" className="hover:text-blue-200">
-								<i class="fab fa-tiktok"></i>
-							</a>
-						</div>
 					</div>
 
 					{/* Quick Links & Network */}

@@ -14,7 +14,7 @@ const ChatAssistant = () => {
   const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([
-    { role: 'assistant', text: "I am your assistance what can I help you?" }
+    { role: 'assistant', text: "Hi. How can I help?" }
   ]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -83,8 +83,8 @@ const ChatAssistant = () => {
           {/* Header */}
           <div className="bg-blue-600 text-white p-4 flex justify-between items-center shadow-md shrink-0">
             <div>
-              <h3 className="font-bold text-lg">DBU Pilot Assistant</h3>
-              <p className="text-blue-100 text-xs">Always here to help</p>
+              <h3 className="font-bold text-lg">Student Union Assistant</h3>
+              <p className="text-blue-100 text-xs">Ask about clubs, events and services.</p>
             </div>
             <div className="flex items-center space-x-2">
               <button 
@@ -94,7 +94,7 @@ const ChatAssistant = () => {
               >
                 Report Bug
               </button>
-              <button onClick={toggleChat} className="text-blue-100 hover:text-white transition-colors p-1">
+              <button onClick={toggleChat} aria-label="Close chat" className="text-blue-100 hover:text-white transition-colors p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path>
                 </svg>
@@ -111,12 +111,7 @@ const ChatAssistant = () => {
             ))}
             {isLoading && (
               <div className="bg-white text-gray-500 border border-gray-200 self-start rounded-lg rounded-bl-none shadow-sm p-3 max-w-[85%] flex items-center space-x-2 text-sm italic">
-                <span>Pilot is thinking</span>
-                <div className="flex space-x-1 items-center h-4">
-                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></div>
-                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }}></div>
-                </div>
+                <span>Preparing a response</span>
               </div>
             )}
             <div ref={messagesEndRef} />
@@ -144,7 +139,7 @@ const ChatAssistant = () => {
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                placeholder="Ask me anything..."
+                placeholder="Ask about clubs, events or services"
                 className="flex-1 bg-gray-100 text-gray-800 rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-shadow"
                 disabled={isLoading}
               />
@@ -166,7 +161,9 @@ const ChatAssistant = () => {
       {!isOpen && (
         <button
           onClick={toggleChat}
-          className="bg-blue-600 hover:bg-blue-700 text-white rounded-full w-14 h-14 flex items-center justify-center shadow-lg transform transition-all hover:scale-105 active:scale-95 group"
+          aria-label="Open student support chat"
+          aria-expanded={isOpen}
+          className="bg-blue-600 hover:bg-blue-700 text-white rounded-full w-14 h-14 flex items-center justify-center shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 focus-visible:ring-offset-2"
         >
           <svg className="w-6 h-6 group-hover:hidden block" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path>

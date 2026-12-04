@@ -1,39 +1,26 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { X, Sparkles, CheckCircle, AlertCircle, Loader, Copy, Users, BookOpen, User, Phone, Mail, FileText, Check } from "lucide-react";
 import { apiService } from "../../services/api";
-import { MANAGED_CAMPUSES } from "../../utils/clubHelpers";
+import { CLUB_CATEGORIES, MANAGED_CAMPUSES } from "../../utils/clubHelpers";
 import toast from "react-hot-toast";
 
-const CLUB_CATEGORIES = [
-  "Academic",
-  "Technology",
-  "Leadership",
-  "Service",
-  "Arts",
-  "Sports",
-  "Entrepreneurship",
-  "Social",
-  "Other"
-];
-
-const ACADEMIC_YEARS = [
-  "1st Year",
-  "2nd Year",
-  "3rd Year",
-  "4th Year",
-  "5th Year",
-  "Postgraduate"
-];
-
-export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
+export function NewClubProposalModal({
+  isOpen,
+  onClose,
+  user,
+  authLoading = false,
+  onLogin,
+  onSubmitted
+}) {
   const [formData, setFormData] = useState({
     // Proposer Info
-    fullName: user?.name || "",
-    studentId: user?.username || "",
-    department: user?.department || "",
-    year: user?.year || "1st Year",
-    phone: user?.phoneNumber || user?.phone || "",
-    email: user?.email || "",
+    fullName: "",
+    studentId: "",
+    department: "",
+    year: "",
+    phone: "",
+    email: "",
 
     // Proposed Club Info
     clubName: "",
@@ -48,14 +35,61 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
 
     // Founding Team
     foundingMembers: "",
-    proposedLeader: user?.name || "",
+    proposedLeader: "",
     facultyAdvisor: ""
   });
 
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+  const [initializedUserKey, setInitializedUserKey] = useState("");
+  const editedFields = useRef(new Set());
+  const userKey = String(user?._id || user?.id || user?.username || "");
+  const accountPhone = String(user?.phoneNumber || user?.phone || "").trim();
+  const accountEmail = String(user?.email || "").trim();
+  const missingProfileDetails = [
+    ["full name", user?.name],
+    ["student ID", user?.username],
+    ["department", user?.department],
+    ["academic year", user?.year]
+  ]
+    .filter(([, value]) => !String(value || "").trim())
+    .map(([label]) => label);
+
+  useEffect(() => {
+    if (!isOpen || authLoading || user?.role !== "student" || !userKey) return;
+    if (initializedUserKey === userKey) return;
+
+    setFormData((previous) => ({
+      ...previous,
+      fullName: String(user.name || ""),
+      studentId: String(user.username || ""),
+      department: String(user.department || ""),
+      year: String(user.year || ""),
+      phone: editedFields.current.has("phone") ? previous.phone : accountPhone,
+      email: editedFields.current.has("email") ? previous.email : accountEmail,
+      proposedLeader: editedFields.current.has("proposedLeader")
+        ? previous.proposedLeader
+        : previous.proposedLeader || String(user.name || "")
+    }));
+    setInitializedUserKey(userKey);
+  }, [
+    isOpen,
+    authLoading,
+    user,
+    userKey,
+    accountPhone,
+    accountEmail,
+    initializedUserKey
+  ]);
 
   if (!isOpen) return null;
+
+  const updateField = (field, value) => {
+    if (["phone", "email", "proposedLeader"].includes(field)) {
+      editedFields.current.add(field);
+    }
+    setFormData((previous) => ({ ...previous, [field]: value }));
+  };
 
   const validate = () => {
     const errs = {};
@@ -89,6 +123,16 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (authLoading || user?.role !== "student") {
+      toast.error("Sign in with a student account to submit a club proposal.");
+      return;
+    }
+
+    if (missingProfileDetails.length > 0) {
+      toast.error("Complete your student profile before submitting a club proposal.");
+      return;
+    }
+
     if (!validate()) {
       toast.error("Please fill in all required fields before submitting");
       return;
@@ -142,7 +186,12 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-fadeIn">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-club-proposal-title"
+    >
       <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-100">
         {/* Header Banner */}
         <div className="relative bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-6 sm:p-8 shrink-0">
@@ -152,7 +201,7 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
                 <Sparkles className="w-3.5 h-3.5" />
                 DBU Student Union • New Club Proposal
               </span>
-              <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight">
+              <h2 id="new-club-proposal-title" className="text-xl sm:text-3xl font-extrabold tracking-tight">
                 Propose a New Student Club
               </h2>
               <p className="text-xs sm:text-sm text-blue-100 max-w-2xl leading-relaxed">
@@ -169,8 +218,87 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
           </div>
         </div>
 
-        {/* Scrollable Form Body */}
+        {authLoading ? (
+          <div className="p-8 text-center" role="status" aria-live="polite">
+            <Loader className="w-8 h-8 animate-spin mx-auto text-blue-600" />
+            <p className="mt-3 text-sm text-slate-600">Checking your account...</p>
+          </div>
+        ) : !user ? (
+          <div className="p-6 sm:p-8 space-y-4" role="status">
+            <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+              <p className="font-semibold">Sign in required</p>
+              <p className="mt-1">
+                Sign in with your student account before starting a club proposal. After signing in, return to Clubs and choose Propose a New Club.
+              </p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100"
+              >
+                Keep browsing
+              </button>
+              <button
+                type="button"
+                onClick={onLogin}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700"
+              >
+                Go to sign in
+              </button>
+            </div>
+          </div>
+        ) : user.role !== "student" ? (
+          <div className="p-6 sm:p-8 space-y-4" role="alert">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-950">
+              <p className="font-semibold">Access denied</p>
+              <p className="mt-1">Only authenticated student accounts can submit a new club proposal.</p>
+            </div>
+            <div className="text-right">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2.5 rounded-xl bg-slate-800 text-white font-semibold hover:bg-slate-900"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : !userKey ? (
+          <div className="p-6 sm:p-8 space-y-4" role="alert">
+            <p className="text-sm text-rose-800">
+              We could not verify your student account. Please sign in again before proposing a club.
+            </p>
+            <button
+              type="button"
+              onClick={onLogin}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700"
+            >
+              Go to sign in
+            </button>
+          </div>
+        ) : initializedUserKey !== userKey ? (
+          <div className="p-8 text-center" role="status" aria-live="polite">
+            <Loader className="w-8 h-8 animate-spin mx-auto text-blue-600" />
+            <p className="mt-3 text-sm text-slate-600">Loading your account details...</p>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="p-6 sm:p-8 overflow-y-auto space-y-8 text-slate-800">
+          {missingProfileDetails.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" role="alert">
+              <p className="font-semibold">Complete your student profile first</p>
+              <p className="mt-1">
+                Your account is missing {missingProfileDetails.join(", ")}. These details must come from your account before you can submit.
+              </p>
+              <Link
+                to="/profile"
+                onClick={onClose}
+                className="inline-block mt-2 font-semibold underline underline-offset-2"
+              >
+                Update your profile
+              </Link>
+            </div>
+          )}
           {/* Section A: Proposer Information */}
           <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
@@ -181,107 +309,137 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
               <span className="text-xs text-slate-500 font-normal ml-auto">Lead Student Proposer</span>
             </div>
 
+            <p id="proposal-account-identity-note" className="text-xs text-slate-600">
+              The identity details below come from your signed-in account and cannot be changed in this proposal.
+            </p>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-full-name" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Full Name <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="proposal-full-name"
                   type="text"
                   required
                   value={formData.fullName}
-                  onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                  placeholder="e.g. Abebe Bikila"
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition focus:ring-2 focus:outline-none ${
-                    errors.fullName ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-blue-500"
-                  }`}
+                  readOnly
+                  placeholder="Not provided in your account"
+                  aria-describedby="proposal-account-identity-note"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-sm text-slate-700"
                 />
                 {errors.fullName && <p className="text-xs text-rose-500 mt-1">{errors.fullName}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-student-id" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Student ID <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="proposal-student-id"
                   type="text"
                   required
                   value={formData.studentId}
-                  onChange={(e) => setFormData({ ...formData, studentId: e.target.value })}
-                  placeholder="e.g. DBU/1234/14"
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono transition focus:ring-2 focus:outline-none ${
-                    errors.studentId ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-blue-500"
-                  }`}
+                  readOnly
+                  placeholder="Not provided in your account"
+                  aria-describedby="proposal-account-identity-note"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-sm font-mono text-slate-700"
                 />
                 {errors.studentId && <p className="text-xs text-rose-500 mt-1">{errors.studentId}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-academic-year" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Academic Year <span className="text-rose-500">*</span>
                 </label>
-                <select
+                <input
+                  id="proposal-academic-year"
+                  type="text"
                   required
                   value={formData.year}
-                  onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-blue-500 transition"
-                >
-                  {ACADEMIC_YEARS.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
+                  readOnly
+                  placeholder="Not provided in your account"
+                  aria-describedby="proposal-account-identity-note"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-sm text-slate-700"
+                />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-department" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Department / Field <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="proposal-department"
                   type="text"
                   required
                   value={formData.department}
-                  onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                  placeholder="e.g. Computer Science"
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition focus:ring-2 focus:outline-none ${
-                    errors.department ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-blue-500"
-                  }`}
+                  readOnly
+                  placeholder="Not provided in your account"
+                  aria-describedby="proposal-account-identity-note"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-sm text-slate-700"
                 />
                 {errors.department && <p className="text-xs text-rose-500 mt-1">{errors.department}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-phone" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Phone Number <span className="text-rose-500">*</span>
+                  <span className="ml-1 normal-case font-normal text-slate-500">
+                    {accountPhone ? "From account · read only" : "Not on your account"}
+                  </span>
                 </label>
                 <input
+                  id="proposal-phone"
                   type="tel"
                   required
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  readOnly={Boolean(accountPhone)}
+                  onChange={(e) => updateField("phone", e.target.value)}
                   placeholder="e.g. 0911234567"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition focus:ring-2 focus:outline-none ${
-                    errors.phone ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-blue-500"
+                    errors.phone
+                      ? "border-rose-400 bg-rose-50/40"
+                      : accountPhone
+                        ? "border-slate-300 bg-slate-100 text-slate-700"
+                        : "border-slate-300 focus:ring-blue-500"
                   }`}
                 />
+                {!accountPhone && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Enter a contact phone for this proposal; this will not update your profile.
+                  </p>
+                )}
                 {errors.phone && <p className="text-xs text-rose-500 mt-1">{errors.phone}</p>}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label htmlFor="proposal-email" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Email Address <span className="text-rose-500">*</span>
+                  <span className="ml-1 normal-case font-normal text-slate-500">
+                    {accountEmail ? "From account · read only" : "Not on your account"}
+                  </span>
                 </label>
                 <input
+                  id="proposal-email"
                   type="email"
                   required
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  readOnly={Boolean(accountEmail)}
+                  onChange={(e) => updateField("email", e.target.value)}
                   placeholder="e.g. student@dbu.edu.et"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition focus:ring-2 focus:outline-none ${
-                    errors.email ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-blue-500"
+                    errors.email
+                      ? "border-rose-400 bg-rose-50/40"
+                      : accountEmail
+                        ? "border-slate-300 bg-slate-100 text-slate-700"
+                        : "border-slate-300 focus:ring-blue-500"
                   }`}
                 />
+                {!accountEmail && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Enter a contact email for this proposal; this will not update your profile.
+                  </p>
+                )}
                 {errors.email && <p className="text-xs text-rose-500 mt-1">{errors.email}</p>}
               </div>
             </div>
@@ -479,7 +637,7 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
                   type="text"
                   required
                   value={formData.proposedLeader}
-                  onChange={(e) => setFormData({ ...formData, proposedLeader: e.target.value })}
+                  onChange={(e) => updateField("proposedLeader", e.target.value)}
                   placeholder="e.g. Abebe Bikila"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition focus:ring-2 focus:outline-none ${
                     errors.proposedLeader ? "border-rose-400 bg-rose-50/40" : "border-slate-300 focus:ring-purple-500"
@@ -541,7 +699,12 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || missingProfileDetails.length > 0}
+              title={
+                missingProfileDetails.length > 0
+                  ? "Complete your account profile before submitting"
+                  : undefined
+              }
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 text-white font-bold px-8 py-2.5 rounded-xl shadow-lg transition text-sm"
             >
               {submitting ? (
@@ -558,6 +721,7 @@ export function NewClubProposalModal({ isOpen, onClose, user, onSubmitted }) {
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

@@ -23,6 +23,8 @@ const ActivityReport = require('../models/ActivityReport');
 let mongod;
 let superAdmin;
 let mehalAdmin;
+let asratAdmin;
+let mainCampusAdmin;
 let mainLeader;
 let studentUser;
 let legacyStudent;
@@ -39,6 +41,8 @@ let mainReport;
 
 let superAdminToken;
 let mehalAdminToken;
+let asratAdminToken;
+let mainCampusAdminToken;
 
 const signToken = (user) =>
   jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '2h' });
@@ -85,6 +89,32 @@ beforeEach(async () => {
     department: 'Management',
     year: '4th Year',
     studentId: 'dbu20202010',
+  });
+
+  asratAdmin = await User.create({
+    name: 'Asrat Health Science Admin',
+    username: 'dbu20202011',
+    email: 'asratadmin@dbu.edu.et',
+    password: pw,
+    role: 'campus_admin',
+    managedCampus: 'Asrat Woldeyes Health Science Campus',
+    isAdmin: false,
+    department: 'Administration',
+    year: '4th Year',
+    studentId: 'dbu20202011',
+  });
+
+  mainCampusAdmin = await User.create({
+    name: 'Main Campus Admin',
+    username: 'dbu20202012',
+    email: 'mainadmin@dbu.edu.et',
+    password: pw,
+    role: 'campus_admin',
+    managedCampus: 'Main Campus',
+    isAdmin: false,
+    department: 'Administration',
+    year: '4th Year',
+    studentId: 'dbu20202012',
   });
 
   mainLeader = await User.create({
@@ -241,9 +271,220 @@ beforeEach(async () => {
 
   superAdminToken = signToken(superAdmin);
   mehalAdminToken = signToken(mehalAdmin);
+  asratAdminToken = signToken(asratAdmin);
+  mainCampusAdminToken = signToken(mainCampusAdmin);
 });
 
 describe('Campus-Scoped Admin (campus_admin) RBAC & Multi-Campus Isolation', () => {
+  test('campus_admin certificate management is limited to the managed campus', async () => {
+    const sameCampusCertificatesRes = await request(app)
+      .get(`/api/certificates/club/${mehalClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(sameCampusCertificatesRes.status).toBe(200);
+
+    const otherCampusCertificatesRes = await request(app)
+      .get(`/api/certificates/club/${mainClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(otherCampusCertificatesRes.status).toBe(403);
+  });
+
+  test('Mehal and Asrat campus permissions cannot manage clubs at another campus', async () => {
+    const mehalToMainRes = await request(app)
+      .put(`/api/clubs/${mainClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ description: 'Should not update Main Campus' });
+    expect(mehalToMainRes.status).toBe(403);
+
+    const asratToMehalRes = await request(app)
+      .put(`/api/clubs/${mehalClub._id}`)
+      .set('Authorization', `Bearer ${asratAdminToken}`)
+      .send({ description: 'Should not update Mehal Meda' });
+    expect(asratToMehalRes.status).toBe(403);
+  });
+
+  test('Campus Admin cannot read, review, or convert another campus proposal', async () => {
+    const detailRes = await request(app)
+      .get(`/api/club-proposals/${mainProposal._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(detailRes.status).toBe(403);
+
+    const statusRes = await request(app)
+      .patch(`/api/club-proposals/${mainProposal._id}/status`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ status: 'Approved' });
+    expect(statusRes.status).toBe(403);
+
+    const convertRes = await request(app)
+      .post(`/api/club-proposals/${mainProposal._id}/create-club`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({});
+    expect(convertRes.status).toBe(403);
+
+    const unchangedProposal = await ClubProposal.findById(mainProposal._id);
+    expect(unchangedProposal.status).toBe('Pending Review');
+  });
+
+  test('Campus Admin role stays campus-scoped even when legacy isAdmin is true', async () => {
+    await User.findByIdAndUpdate(mehalAdmin._id, { $set: { isAdmin: true } });
+
+    const listRes = await request(app)
+      .get('/api/club-proposals')
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.proposals.map((proposal) => proposal.referenceId)).toEqual(['PROP-MM0001']);
+    expect(listRes.body.counts.all).toBe(1);
+
+    const detailRes = await request(app)
+      .get(`/api/club-proposals/${mainProposal._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(detailRes.status).toBe(403);
+
+    const statusRes = await request(app)
+      .patch(`/api/club-proposals/${mainProposal._id}/status`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ status: 'Approved' });
+    expect(statusRes.status).toBe(403);
+
+    const userListRes = await request(app)
+      .get('/api/users')
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(userListRes.status).toBe(403);
+
+    const assignmentRes = await request(app)
+      .patch(`/api/users/${studentUser._id}/campus-admin`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ assign: true, managedCampus: 'Main Campus' });
+    expect(assignmentRes.status).toBe(403);
+  });
+
+  test('Campus Admin with an invalid assignment is denied instead of treated as global', async () => {
+    await User.findByIdAndUpdate(mehalAdmin._id, {
+      $set: { managedCampus: 'Unrecognized Historical Campus' },
+    });
+
+    const proposalsRes = await request(app)
+      .get('/api/club-proposals')
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(proposalsRes.status).toBe(403);
+
+    const statsRes = await request(app)
+      .get('/api/clubs/stats/overview')
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(statsRes.status).toBe(403);
+  });
+
+  test('only Super Admin can delete Campus Admin accounts', async () => {
+    const coordinator = await User.create({
+      name: 'Club Coordinator',
+      username: 'dbu20202013',
+      email: 'coordinator@dbu.edu.et',
+      password: 'TestPass123!',
+      role: 'clubs_coordinator',
+      isAdmin: false,
+    });
+    const coordinatorToken = signToken(coordinator);
+
+    const campusAdminDeleteRes = await request(app)
+      .delete(`/api/users/${asratAdmin._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(campusAdminDeleteRes.status).toBe(403);
+
+    await User.findByIdAndUpdate(mehalAdmin._id, { $set: { isAdmin: true } });
+    const flaggedCampusAdminDeleteRes = await request(app)
+      .delete(`/api/users/${asratAdmin._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(flaggedCampusAdminDeleteRes.status).toBe(403);
+
+    const coordinatorDeleteRes = await request(app)
+      .delete(`/api/users/${asratAdmin._id}`)
+      .set('Authorization', `Bearer ${coordinatorToken}`);
+    expect(coordinatorDeleteRes.status).toBe(403);
+    expect(await User.findById(asratAdmin._id)).not.toBeNull();
+
+    const superAdminDeleteRes = await request(app)
+      .delete(`/api/users/${asratAdmin._id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    expect(superAdminDeleteRes.status).toBe(200);
+    expect(await User.findById(asratAdmin._id)).toBeNull();
+  });
+
+  test('existing token uses the current database campus and role assignment', async () => {
+    await User.findByIdAndUpdate(mehalAdmin._id, {
+      $set: { managedCampus: 'Main Campus' },
+    });
+
+    const oldCampusRes = await request(app)
+      .put(`/api/clubs/${mehalClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ description: 'Old campus assignment must no longer work' });
+    expect(oldCampusRes.status).toBe(403);
+
+    const currentCampusRes = await request(app)
+      .put(`/api/clubs/${mainClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ description: 'Current database campus assignment applies' });
+    expect(currentCampusRes.status).toBe(200);
+
+    await User.findByIdAndUpdate(mehalAdmin._id, {
+      $set: { role: 'student', managedCampus: null },
+    });
+    const revokedRoleRes = await request(app)
+      .get('/api/clubs/stats/overview')
+      .set('Authorization', `Bearer ${mehalAdminToken}`);
+    expect(revokedRoleRes.status).toBe(403);
+  });
+
+  test('campus aliases and all canonical assignments resolve to the intended scope', async () => {
+    await mongoose.connection.db.collection('clubs').insertOne({
+      name: 'Legacy Main Alias Club',
+      description: 'Legacy record using Main alias',
+      category: 'Academic',
+      campus: 'Main',
+      founded: '2020',
+      status: 'active',
+      members: [],
+      events: [],
+    });
+
+    const cases = [
+      { userId: mainCampusAdmin._id, campus: 'Main Campus', expectedClubs: 2 },
+      { userId: studentUser._id, campus: 'Mehal Meda Campus', expectedClubs: 1 },
+      {
+        userId: legacyStudent._id,
+        campus: 'Asrat Woldeyes Health Science Campus',
+        expectedClubs: 1,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const assignmentRes = await request(app)
+        .patch(`/api/users/${testCase.userId}/campus-admin`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ assign: true, managedCampus: testCase.campus });
+      expect(assignmentRes.status).toBe(200);
+      expect(assignmentRes.body.user.managedCampus).toBe(testCase.campus);
+
+      const currentUser = await User.findById(testCase.userId);
+      const statsRes = await request(app)
+        .get('/api/clubs/stats/overview')
+        .set('Authorization', `Bearer ${signToken(currentUser)}`);
+      expect(statsRes.status).toBe(200);
+      expect(statsRes.body.stats.totalClubs).toBe(testCase.expectedClubs);
+    }
+  });
+
+  test('separate club-leadership permission remains distinct from Campus Admin scope', async () => {
+    mainClub.leadership.president = mehalAdmin._id;
+    await mainClub.save();
+
+    const leaderActionRes = await request(app)
+      .put(`/api/clubs/${mainClub._id}`)
+      .set('Authorization', `Bearer ${mehalAdminToken}`)
+      .send({ description: 'Allowed through assigned club leadership' });
+    expect(leaderActionRes.status).toBe(200);
+    expect(leaderActionRes.body.club.description).toBe('Allowed through assigned club leadership');
+  });
+
   test('campus_admin for Mehal Meda Campus can create, update, and assign leader for Mehal Meda clubs', async () => {
     const createRes = await request(app)
       .post('/api/clubs')

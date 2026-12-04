@@ -22,11 +22,13 @@ const rateLimit = require('express-rate-limit');
 const { sendRepresentativeAppointmentEmail, sendMemberApprovalEmail, sendRestrictionEmail, sendUnrestrictionEmail } = require('../utils/emailService');
 const {
   protect,
+  studentOnly,
   adminOnly,
   clubAdminOnly,
   optionalAuth,
   clubLeader,
   checkIsClubAuthorized,
+  isAssignedClubManager,
   isCampusAdmin,
   isGlobalClubOversight,
   isCampusMatch,
@@ -725,8 +727,9 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     // Check permissions for non-active clubs
     const isLeader = checkIsClubAuthorized(club, req.user);
+    const isAssignedManager = isAssignedClubManager(club, req.user);
 
-    if (club.status !== 'active' && !isGlobalClubOversight(req.user) && !isLeader) {
+    if (club.status !== 'active' && !isGlobalClubOversight(req.user) && !isLeader && !isAssignedManager) {
       return res.status(404).json({
         success: false,
         message: 'Club not found or access denied'
@@ -1110,7 +1113,7 @@ router.delete("/:id", protect, clubAdminOnly, async (req, res) => {
 // @desc    Join club
 // @route   POST /api/clubs/:id/join
 // @access  Private
-router.post('/:id/join', optionalAuth, async (req, res) => {
+router.post('/:id/join', protect, studentOnly, async (req, res) => {
   try {
     const result = await clubService.joinClub(req.params.id, req.user, req.body);
     
@@ -2593,7 +2596,11 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
 
     const requesterId = String(req.user._id || req.user.id);
     const requestedUserId = req.query.userId ? String(req.query.userId) : requesterId;
-    if (requestedUserId !== requesterId && !checkIsClubAuthorized(club, req.user)) {
+    if (
+      requestedUserId !== requesterId &&
+      !checkIsClubAuthorized(club, req.user) &&
+      !isAssignedClubManager(club, req.user)
+    ) {
       return res.status(403).json({ success: false, message: 'Access denied. Not authorized to inspect another student certificate eligibility.' });
     }
     const userId = requestedUserId;
