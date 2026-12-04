@@ -95,22 +95,14 @@ export function Footer({ compact = false }) {
 						</ul>
 					</div>
 
-					{/* Contact Info */}
+					{/* Contact form */}
 					<div>
 						<h4 className="text-lg font-semibold mb-4">Contact Us</h4>
 						<ul className="space-y-2 text-gray-400">
-							<li className="flex items-center space-x-2">
-								<i class="fas fa-map-marker-alt p-2 text-white"></i>
-								<span>DBU Campus, Student Affairs Office</span>
-							</li>
-							<li className="flex items-center space-x-2">
-								<i class="fas fa-envelope p-2 text-white"></i>
-
-								<span>studentaffairs@dbu.edu.et</span>
-							</li>
-							<li className="flex items-center space-x-2">
-								<i class="fas fa-phone p-2 text-white"></i>
-								<span>+251940414243</span>
+							<li>
+								<Link to="/contact" className="text-gray-400 hover:text-white">
+									Send a message
+								</Link>
 							</li>
 						</ul>
 					</div>
