@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 
 /**
  * CrossCampusClub — represents clubs from universities OTHER than DBU.
@@ -16,7 +17,7 @@ const crossCampusClubSchema = new mongoose.Schema(
     category: {
       type: String,
       required: [true, 'Category is required'],
-      enum: ['Academic', 'Sports', 'Cultural', 'Technology', 'Service', 'Arts', 'Religious', 'Professional', 'Social', 'Other'],
+      enum: CLUB_CATEGORIES,
     },
     universityCode: {
       type: String,

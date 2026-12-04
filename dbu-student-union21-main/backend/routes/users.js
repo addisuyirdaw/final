@@ -511,6 +511,16 @@ router.delete('/:id', protect, adminOnly, async (req, res) => {
       });
     }
 
+    if (
+      user.role === 'campus_admin' &&
+      (req.user.role === 'campus_admin' || !isSuperAdmin(req.user))
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Only Super Admin can delete Campus Admin accounts.'
+      });
+    }
+
     await User.findByIdAndDelete(req.params.id);
 
     return res.json({

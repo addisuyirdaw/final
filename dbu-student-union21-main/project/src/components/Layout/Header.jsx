@@ -162,7 +162,6 @@ export function Header() {
 				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5">
 					<div className="flex items-center justify-between text-xs">
 						<div className="flex items-center gap-2 text-sky-100 font-medium">
-							<span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
 							<span>Debre Berhan University • Student Union Platform</span>
 						</div>
 						<div className="hidden sm:flex items-center gap-5 text-sky-200">

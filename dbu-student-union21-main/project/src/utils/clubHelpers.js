@@ -4,18 +4,9 @@ import truthLogo from "../assets/club-logos/truth.png";
 import ideaLogo from "../assets/club-logos/idea.png";
 import lawLogo from "../assets/club-logos/law.png";
 import mechanicalLogo from "../assets/club-logos/mechanical.png";
+import CLUB_CATEGORIES from "../../shared/clubCategories.json";
 
-export const CLUB_CATEGORIES = [
-  "Academic",
-  "Sports",
-  "Cultural",
-  "Technology",
-  "Service",
-  "Arts",
-  "Professional",
-  "Social",
-  "Other",
-];
+export { CLUB_CATEGORIES };
 
 export const MANAGED_CAMPUSES = [
   "Main Campus",
@@ -62,12 +53,8 @@ export function campusesMatch(campusA, campusB) {
 }
 
 export function isCampusAdminUser(user) {
-  return Boolean(
-    user &&
-      user.role === "campus_admin" &&
-      user.isAdmin !== true &&
-      normalizeCampusName(user.managedCampus)
-  );
+  if (!user || user.role !== "campus_admin") return false;
+  return MANAGED_CAMPUSES.includes(normalizeCampusName(user.managedCampus));
 }
 
 const DEFAULT_CUSTOM_LOGOS = {
@@ -199,6 +186,17 @@ export function isAuthorizedClubManager(club, user) {
     getLeaderId(club.leadership?.vicePresident) === userId ||
     getLeaderId(club.leadership?.secretary) === userId ||
     getLeaderId(club.leadership?.treasurer) === userId
+  );
+}
+
+export function isAssignedClubAdministrator(club, user) {
+  const assignedClubRoles = ["club_admin", "club_leader", "club_coordinator"];
+  const clubId = String(club?._id || club?.id || "");
+  const userClubId = String(user?.clubId?._id || user?.clubId || "");
+  return Boolean(
+    clubId &&
+      userClubId === clubId &&
+      assignedClubRoles.includes(user?.role)
   );
 }
 

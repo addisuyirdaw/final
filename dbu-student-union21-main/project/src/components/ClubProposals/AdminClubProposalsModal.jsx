@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { X, Search, Filter, CheckCircle, XCircle, AlertTriangle, Clock, Shield, Sparkles, Plus, Loader, ChevronRight, MessageSquare, User, BookOpen, Users, Phone, Mail, Calendar, ArrowRight } from "lucide-react";
 import { apiService } from "../../services/api";
+import { CLUB_CATEGORIES } from "../../utils/clubHelpers";
 import toast from "react-hot-toast";
 
 const STATUS_TABS = [
@@ -23,6 +24,7 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
   // Review action modal state
   const [actionPrompt, setActionPrompt] = useState(null); // { type: 'REJECT' | 'NEEDS_INFO' | 'NOTE' | 'CREATE_CLUB', title: '' }
   const [promptText, setPromptText] = useState("");
+  const [legacyCategoryOverride, setLegacyCategoryOverride] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => {
@@ -67,6 +69,7 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
       toast.success(`Proposal marked as "${status}"`);
       setActionPrompt(null);
       setPromptText("");
+      setLegacyCategoryOverride("");
       await fetchProposals();
     } catch (err) {
       console.error("Failed to update status:", err);
@@ -94,11 +97,20 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
   };
 
   const handleCreateClubFromProposal = async (proposal) => {
+    const proposalCategory = proposal.proposedClub.category;
+    const category = CLUB_CATEGORIES.includes(proposalCategory)
+      ? proposalCategory
+      : legacyCategoryOverride;
+    if (!CLUB_CATEGORIES.includes(category)) {
+      toast.error("Select a supported category before creating this club.");
+      return;
+    }
+
     setActionLoading(true);
     try {
       const res = await apiService.createClubFromProposal(proposal._id, {
         name: proposal.proposedClub.name,
-        category: proposal.proposedClub.category,
+        category,
         campus: proposal.proposedClub.campus || "Main Campus",
         description: proposal.proposedClub.shortDescription,
         contactEmail: proposal.proposer.email,
@@ -470,10 +482,13 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
                     </div>
                     <button
                       onClick={() =>
-                        setActionPrompt({
-                          type: "CREATE_CLUB",
-                          title: `Establish Official Club: "${selectedProposal.proposedClub.name}"`
-                        })
+                        {
+                          setLegacyCategoryOverride("");
+                          setActionPrompt({
+                            type: "CREATE_CLUB",
+                            title: `Establish Official Club: "${selectedProposal.proposedClub.name}"`
+                          });
+                        }
                       }
                       className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-md transition"
                     >
@@ -593,6 +608,32 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
                     <li>Lead Coordinator: {selectedProposal.proposer.fullName}</li>
                     <li>Status will become Active in the public directory</li>
                   </ul>
+                  {!CLUB_CATEGORIES.includes(selectedProposal.proposedClub.category) && (
+                    <div className="pt-2 space-y-2">
+                      <p role="status" className="text-amber-800">
+                        This historical category is not supported for new clubs. The proposal record will remain unchanged; choose a category for the new club.
+                      </p>
+                      <label
+                        htmlFor="legacy-proposal-category"
+                        className="block font-semibold text-slate-700"
+                      >
+                        New club category
+                      </label>
+                      <select
+                        id="legacy-proposal-category"
+                        value={legacyCategoryOverride}
+                        onChange={(event) => setLegacyCategoryOverride(event.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                      >
+                        <option value="">Select a supported category</option>
+                        {CLUB_CATEGORIES.map((categoryOption) => (
+                          <option key={categoryOption} value={categoryOption}>
+                            {categoryOption}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>
@@ -626,6 +667,7 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
                   onClick={() => {
                     setActionPrompt(null);
                     setPromptText("");
+                    setLegacyCategoryOverride("");
                   }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
                 >
@@ -633,7 +675,13 @@ export function AdminClubProposalsModal({ isOpen, onClose, user, onClubCreated }
                 </button>
                 <button
                   type="button"
-                  disabled={actionLoading || (actionPrompt.type !== "CREATE_CLUB" && !promptText.trim())}
+                  disabled={
+                    actionLoading ||
+                    (actionPrompt.type !== "CREATE_CLUB" && !promptText.trim()) ||
+                    (actionPrompt.type === "CREATE_CLUB" &&
+                      !CLUB_CATEGORIES.includes(selectedProposal.proposedClub.category) &&
+                      !legacyCategoryOverride)
+                  }
                   onClick={() => {
                     if (actionPrompt.type === "CREATE_CLUB") {
                       handleCreateClubFromProposal(selectedProposal);

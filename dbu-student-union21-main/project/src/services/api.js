@@ -1245,6 +1245,11 @@ class ApiService {
     return this.request(`/certificates/student/${studentId}`);
   }
 
+  /** Get certificate records for a club the current user is authorized to manage */
+  async getClubCertificates(clubId) {
+    return this.request(`/certificates/club/${clubId}`);
+  }
+
   // ── Club Announcements ────────────────────────────────────────────────────
   
   async getClubAnnouncements(clubId, params = {}) {

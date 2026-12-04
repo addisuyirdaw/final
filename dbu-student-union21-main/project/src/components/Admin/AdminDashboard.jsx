@@ -35,7 +35,7 @@ import toast from "react-hot-toast";
 import { ClubPerformance } from "./ClubPerformance";
 
 // Create User Modal Component
-const CreateUserModal = ({ onClose, onSuccess }) => {
+const CreateUserModal = ({ onClose, onSuccess, canManageCampusAdmins }) => {
   const [formData, setFormData] = useState({
     name: "",
     username: "",
@@ -61,6 +61,10 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
 
     if (formData.role === "campus_admin" && !formData.managedCampus) {
       toast.error("Please select a campus for Campus Admin");
+      return;
+    }
+    if (formData.role === "campus_admin" && !canManageCampusAdmins) {
+      toast.error("Only a Super Admin can create Campus Admin accounts.");
       return;
     }
 
@@ -185,12 +189,12 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
                 <option value="student">Student</option>
-                <option value="campus_admin">Campus Admin</option>
+                {canManageCampusAdmins && <option value="campus_admin">Campus Admin</option>}
                 <option value="clubs_coordinator">Clubs Coordinator</option>
                 <option value="admin">Admin</option>
               </select>
             </div>
-            {formData.role === "campus_admin" && (
+            {canManageCampusAdmins && formData.role === "campus_admin" && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Assigned Campus *</label>
                 <select
@@ -260,6 +264,14 @@ const CreateUserModal = ({ onClose, onSuccess }) => {
 
 export function AdminDashboard() {
   const { user } = useAuth();
+  const canManageCampusAdmins = Boolean(
+    user &&
+      user.role !== "campus_admin" &&
+      (user.role === "system_admin" ||
+        user.role === "admin" ||
+        user.isAdmin === true ||
+        user.username === "dbu10101030")
+  );
   const navigate = useNavigate();
   const { electionVisible, refresh: refreshVisibility } = useElectionVisibility();
   const [togglingElection, setTogglingElection] = useState(false);
@@ -955,6 +967,7 @@ export function AdminDashboard() {
         <CreateUserModal
           onClose={() => setShowCreateUserModal(false)}
           onSuccess={() => fetchDashboardData()}
+          canManageCampusAdmins={canManageCampusAdmins}
         />
       )}
     </div>

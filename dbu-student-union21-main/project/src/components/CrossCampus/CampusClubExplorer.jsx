@@ -1,9 +1,10 @@
 /** @format */
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiService } from '../../services/api';
+import { CLUB_CATEGORIES } from '../../utils/clubHelpers';
 import { Search, Filter, Users, ExternalLink, BadgeCheck, Globe } from 'lucide-react';
 
-const CATEGORIES = ['All', 'Academic', 'Technology', 'Cultural', 'Sports', 'Service', 'Arts', 'Professional', 'Social', 'Religious', 'Other'];
+const CATEGORIES = ['All', ...CLUB_CATEGORIES];
 
 const UNIVERSITY_COLORS = {
   DBU: '#0284c7', AAU: '#7c3aed', BDU: '#059669', JU: '#d97706',

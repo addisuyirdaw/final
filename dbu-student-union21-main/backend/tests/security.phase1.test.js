@@ -368,6 +368,42 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(res.status).toBe(201);
       expect(res.body.certificate.studentName).toBe(studentUser.name);
       expect(res.body.certificate.role).toBe('Active Member');
+
+      const duplicateRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(duplicateRes.status).toBe(200);
+      expect(duplicateRes.body.isExisting).toBe(true);
+      expect(duplicateRes.body.certificate.certificateNumber).toBe(
+        res.body.certificate.certificateNumber
+      );
+
+      const verificationRes = await request(app).get(
+        `/api/certificates/verify/${res.body.certificate.certificateNumber}`
+      );
+      expect(verificationRes.status).toBe(200);
+      expect(verificationRes.body.found).toBe(true);
+      expect(verificationRes.body.tampered).toBe(false);
+
+      const ownCertificatesRes = await request(app)
+        .get(`/api/certificates/student/${studentUser._id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(ownCertificatesRes.status).toBe(200);
+      expect(
+        ownCertificatesRes.body.certificates.some(
+          (certificate) => certificate.certificateNumber === res.body.certificate.certificateNumber
+        )
+      ).toBe(true);
+
+      const otherStudentCertificatesRes = await request(app)
+        .get(`/api/certificates/student/${studentUser._id}`)
+        .set('Authorization', `Bearer ${otherStudentToken}`);
+      expect(otherStudentCertificatesRes.status).toBe(403);
     });
 
     it('blocks demo username bypass (dbu10175692) and cross-user eligibility IDOR', async () => {
@@ -432,6 +468,38 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         });
       expect(ownClubRes.status).toBe(201);
 
+      const representativeEligibilityRes = await request(app)
+        .get(`/api/clubs/${club._id}/certificate/verify?userId=${presidentUser._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(representativeEligibilityRes.status).toBe(200);
+      expect(representativeEligibilityRes.body.eligible).toBe(true);
+      expect(representativeEligibilityRes.body.isRepresentative).toBe(true);
+
+      const representativeCertificateRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({
+          studentId: presidentUser._id,
+          clubId: club._id,
+          role: 'Club Representative',
+        });
+      expect(representativeCertificateRes.status).toBe(201);
+
+      const ownClubCertificatesRes = await request(app)
+        .get(`/api/certificates/club/${club._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(ownClubCertificatesRes.status).toBe(200);
+      expect(
+        ownClubCertificatesRes.body.certificates.some(
+          (certificate) => certificate.certificateNumber === ownClubRes.body.certificate.certificateNumber
+        )
+      ).toBe(true);
+
+      const otherStudentClubCertificatesRes = await request(app)
+        .get(`/api/certificates/club/${club._id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(otherStudentClubCertificatesRes.status).toBe(403);
+
       const otherClubRes = await request(app)
         .post('/api/certificates/issue')
         .set('Authorization', `Bearer ${presidentToken}`)
@@ -441,6 +509,58 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           role: 'Active Member',
         });
       expect(otherClubRes.status).toBe(403);
+
+      const otherClubCertificatesRes = await request(app)
+        .get(`/api/certificates/club/${otherClub._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(otherClubCertificatesRes.status).toBe(403);
+    });
+
+    it('allows an assigned club administrator to issue only for their assigned club', async () => {
+      const clubAdmin = await User.create({
+        name: 'Assigned Club Administrator',
+        username: 'dbu20000004',
+        email: 'clubadmin@dbu.edu.et',
+        password: await bcrypt.hash('ClubAdminPass123!', 10),
+        role: 'club_admin',
+        clubId: club._id,
+        isAdmin: false,
+        isActive: true,
+      });
+      const clubAdminToken = signToken(clubAdmin);
+
+      const eligibilityRes = await request(app)
+        .get(`/api/clubs/${club._id}/certificate/verify?userId=${studentUser._id}`)
+        .set('Authorization', `Bearer ${clubAdminToken}`);
+      expect(eligibilityRes.status).toBe(200);
+      expect(eligibilityRes.body.eligible).toBe(true);
+
+      const issueRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${clubAdminToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(issueRes.status).toBe(201);
+
+      const otherClub = await Club.create({
+        name: 'Different Assigned Club',
+        description: 'Separate club',
+        category: 'Service',
+        founded: '2021',
+        status: 'active',
+      });
+      const otherClubIssueRes = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${clubAdminToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: otherClub._id,
+          role: 'Active Member',
+        });
+      expect(otherClubIssueRes.status).toBe(403);
     });
 
     it('preserves admin permissions to issue, list, and revoke certificates', async () => {
@@ -471,6 +591,17 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         });
       expect(revokeRes.status).toBe(200);
       expect(revokeRes.body.certificate.status).toBe('REVOKED');
+
+      const clubCertificatesRes = await request(app)
+        .get(`/api/certificates/club/${club._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(clubCertificatesRes.status).toBe(200);
+      expect(
+        clubCertificatesRes.body.certificates.some(
+          (certificate) =>
+            certificate.certificateNumber === certNumber && certificate.status === 'REVOKED'
+        )
+      ).toBe(true);
     });
 
     it('preserves council_secretary permissions to issue, list, and revoke certificates', async () => {

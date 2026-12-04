@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useLocation, Link } from "react-router-dom";
 import {
   ArrowLeft,
   Users,
@@ -40,6 +40,7 @@ const TABS = [
 
 export function ClubProfilePage() {
   const { id } = useParams();
+  const location = useLocation();
   const { user } = useAuth();
 
   const [club, setClub] = useState(null);
@@ -92,6 +93,19 @@ export function ClubProfilePage() {
   useEffect(() => {
     loadClubProfile();
   }, [loadClubProfile]);
+
+  useEffect(() => {
+    if (location.hash !== "#apply-section") return;
+
+    setShowApplySection(true);
+    const timeoutId = window.setTimeout(() => {
+      document
+        .getElementById("apply-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [location.hash, club]);
 
   const handleOpenApply = () => {
     setShowApplySection(true);
@@ -280,7 +294,7 @@ export function ClubProfilePage() {
                   onClick={handleOpenApply}
                   className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg text-sm font-semibold bg-sky-600 text-white hover:bg-sky-700 transition-colors"
                 >
-                  Apply to Join
+                  {membershipStatus === "withdrawn" ? "Apply Again" : "Apply to Join"}
                 </button>
               )
             )}
