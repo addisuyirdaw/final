@@ -1077,10 +1077,15 @@ class ApiService {
     return this.request(`/clubs/${clubId}/certificate/verify${query}`);
   }
 
-  async toggleCertificateDownload(clubId) {
+  async toggleCertificateDownload(clubId, enabled) {
     return this.request(`/clubs/${clubId}/toggle-certificates`, {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify(typeof enabled === 'boolean' ? { enabled } : {})
     });
+  }
+
+  async setClubCertificateIssuanceEnabled(clubId, enabled) {
+    return this.toggleCertificateDownload(clubId, enabled);
   }
 
   // ── Global Admin Template Repository ──────────────────────────────────────

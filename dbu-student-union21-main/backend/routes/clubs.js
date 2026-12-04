@@ -2752,11 +2752,21 @@ router.post('/:id/toggle-certificates', protect, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
 
-    if (!checkIsClubAuthorized(club, req.user)) {
+    if (!checkIsClubAuthorized(club, req.user) && !isAssignedClubManager(club, req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied. Only authorized leaders, coordinators, or campus admins can toggle certificates.' });
     }
 
-    club.certificateDownloadEnabled = club.certificateDownloadEnabled === false ? true : false;
+    if (req.body.enabled !== undefined && typeof req.body.enabled !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'enabled must be a boolean'
+      });
+    }
+
+    club.certificateDownloadEnabled =
+      req.body.enabled === undefined
+        ? club.certificateDownloadEnabled === false
+        : req.body.enabled;
     await club.save();
 
     res.json({

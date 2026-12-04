@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Award,
   CheckCircle,
+  PauseCircle,
+  PlayCircle,
   ExternalLink,
   Loader,
   RefreshCw,
@@ -37,7 +39,7 @@ const statusClassName = (status) => {
   return "bg-slate-100 text-slate-700 border-slate-200";
 };
 
-export function ManageCertificatesSection({ club }) {
+export function ManageCertificatesSection({ club, onClubUpdated }) {
   const clubId = String(club?._id || club?.id || "");
   const approvedMembers = useMemo(
     () => (Array.isArray(club?.members) ? club.members.filter((member) => member?.status === "approved") : []),
@@ -49,7 +51,9 @@ export function ManageCertificatesSection({ club }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [issuingMembers, setIssuingMembers] = useState({});
+  const [updatingIssuance, setUpdatingIssuance] = useState(false);
   const issuanceLocks = useRef(new Set());
+  const issuanceEnabled = club?.certificateDownloadEnabled !== false;
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (!clubId) {
@@ -201,6 +205,29 @@ export function ManageCertificatesSection({ club }) {
   const latestCertificateForMember = (memberId) =>
     certificates.find((certificate) => String(certificate.studentId) === memberId);
 
+  const updateIssuanceState = async () => {
+    const nextEnabled = !issuanceEnabled;
+    const confirmation = nextEnabled
+      ? `Activate certificate issuance for ${club.name}? It will remain active until an authorized administrator pauses it.`
+      : `Pause certificate issuance for ${club.name}? No new certificates can be issued while paused. Previously issued certificates will remain unchanged, accessible, and verifiable.`;
+
+    if (!window.confirm(confirmation)) return;
+
+    setUpdatingIssuance(true);
+    try {
+      const response = await apiService.setClubCertificateIssuanceEnabled(clubId, nextEnabled);
+      if (!response?.success || response.certificateDownloadEnabled !== nextEnabled) {
+        throw new Error(response?.message || "Certificate issuance setting could not be updated.");
+      }
+      toast.success(nextEnabled ? "Certificate issuance activated." : "Certificate issuance paused.");
+      await onClubUpdated?.();
+    } catch (updateError) {
+      toast.error(updateError.message || "Certificate issuance setting could not be updated.");
+    } finally {
+      setUpdatingIssuance(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex min-h-64 items-center justify-center gap-3 text-slate-600" role="status">
@@ -239,6 +266,44 @@ export function ManageCertificatesSection({ club }) {
           </button>
         </div>
       )}
+
+      <div className={`flex flex-col gap-4 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+        issuanceEnabled
+          ? "border-emerald-200 bg-emerald-50"
+          : "border-amber-200 bg-amber-50"
+      }`}>
+        <div className="flex items-start gap-3">
+          {issuanceEnabled
+            ? <PlayCircle className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+            : <PauseCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />}
+          <div>
+            <h3 className={`text-sm font-semibold ${issuanceEnabled ? "text-emerald-950" : "text-amber-950"}`}>
+              Certificate issuance is {issuanceEnabled ? "active" : "paused"}
+            </h3>
+            <p className={`mt-1 text-sm ${issuanceEnabled ? "text-emerald-900" : "text-amber-900"}`}>
+              {issuanceEnabled
+                ? "Authorized issuers can issue certificates for eligible club members."
+                : "No new certificates can be issued while paused. Existing certificates remain accessible and verifiable."}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={updateIssuanceState}
+          disabled={updatingIssuance}
+          className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${
+            issuanceEnabled
+              ? "bg-amber-700 hover:bg-amber-800"
+              : "bg-emerald-700 hover:bg-emerald-800"
+          }`}
+        >
+          {updatingIssuance
+            ? "Updating…"
+            : issuanceEnabled
+              ? "Pause certificate issuance"
+              : "Activate certificate issuance"}
+        </button>
+      </div>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-4 py-3">
@@ -305,7 +370,7 @@ export function ManageCertificatesSection({ club }) {
                               <button
                                 type="button"
                                 onClick={() => issueCertificate(member)}
-                                disabled={isIssuing || !memberId}
+                                disabled={isIssuing || !memberId || !issuanceEnabled}
                                 className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                               >
                                 {isIssuing ? "Issuing…" : `Issue ${role === "Club Representative" ? "representative " : ""}certificate`}
