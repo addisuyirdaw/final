@@ -52,7 +52,7 @@ export const AuthProvider = ({ children }) => {
           
           // Verify session against backend before trusting localStorage
           try {
-            const profileResponse = await apiService.get('/api/auth/profile');
+            const profileResponse = await apiService.getProfile();
             if (profileResponse.success) {
               // Backend confirms session is valid
               setUser(userData);
