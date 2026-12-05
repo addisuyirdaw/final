@@ -37,7 +37,7 @@ const protect = async (req, res, next) => {
 			}
 
 			// Global Guard: Block restricted users from all non-essential API routes
-			if (req.user.isRestricted && req.originalUrl !== '/api/auth/me') {
+			if (req.user.isRestricted && req.originalUrl !== '/api/auth/profile') {
 				const reason = req.user.restrictionReason || "Violation of community guidelines";
 				return res.status(403).json({
 					success: false,

@@ -91,18 +91,22 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 
 		// Link any prior public club membership applications submitted by studentId or email
 		try {
+			const orConditions = [
+				{ "members.studentId": new RegExp(`^${user.username}$`, "i") }
+			];
+			if (user.email) {
+				orConditions.push({ "members.email": user.email.toLowerCase() });
+			}
+			
 			const clubsWithMember = await Club.find({
-				$or: [
-					{ "members.studentId": new RegExp(`^${user.username}$`, "i") },
-					{ "members.email": user.email.toLowerCase() }
-				]
+				$or: orConditions
 			});
 
 			for (const c of clubsWithMember) {
 				let changed = false;
 				for (const m of c.members) {
 					const matchId = m.studentId && m.studentId.toLowerCase() === user.username.toLowerCase();
-					const matchMail = m.email && m.email.toLowerCase() === user.email.toLowerCase();
+					const matchMail = user.email && m.email && m.email.toLowerCase() === user.email.toLowerCase();
 					if ((matchId || matchMail) && !m.user) {
 						m.user = user._id;
 						changed = true;
@@ -327,6 +331,17 @@ router.post("/admin-login", async (req, res) => {
 			});
 		}
 
+		// Check if account is restricted
+		if (admin.isRestricted) {
+			const reason = admin.restrictionReason || "Violation of community guidelines";
+			return res.status(403).json({
+				success: false,
+				isRestricted: true,
+				reason,
+				message: `Your account is restricted. Reason: ${reason}`,
+			});
+		}
+
 		// Check if account is locked
 		if (admin.isLocked && admin.lockUntil > Date.now()) {
 			return res.status(423).json({
@@ -516,10 +531,12 @@ router.put("/change-password", protect, async (req, res) => {
 			});
 		}
 
-		if (newPassword.length < 8) {
+		// Validate new password against unified policy
+		const validation = User.validatePassword(newPassword);
+		if (!validation.valid) {
 			return res.status(400).json({
 				success: false,
-				message: "New password must be at least 8 characters",
+				message: validation.error,
 			});
 		}
 
@@ -699,10 +716,12 @@ router.put("/reset-password/:resetToken", async (req, res) => {
 			});
 		}
 
-		if (!req.body.password || String(req.body.password).length < 8) {
+		// Validate new password against unified policy
+		const validation = User.validatePassword(req.body.password);
+		if (!validation.valid) {
 			return res.status(400).json({
 				success: false,
-				message: "New password must be at least 8 characters",
+				message: validation.error,
 			});
 		}
 

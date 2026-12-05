@@ -1,5 +1,16 @@
 const { body, validationResult } = require('express-validator');
 
+// Unified password policy
+const PASSWORD_POLICY = {
+	minLength: 8,
+	requireUppercase: true,
+	requireLowercase: true,
+	requireDigit: true,
+	requireSymbol: true,
+	regex: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])/,
+	message: 'Password must contain uppercase, lowercase, digit, and symbol'
+};
+
 // Handle validation errors (never log sensitive credential fields)
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);
@@ -40,10 +51,10 @@ const validateUserRegistration = [
     .isIn(['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'])
     .withMessage('Please select a valid academic year'),
   body('password')
-    .isLength({ min: 8 })
-    .withMessage('Password must be at least 8 characters long')
-    .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])/)
-    .withMessage('Password must contain uppercase, lowercase, digit, and symbol'),
+    .isLength({ min: PASSWORD_POLICY.minLength })
+    .withMessage(`Password must be at least ${PASSWORD_POLICY.minLength} characters long`)
+    .matches(PASSWORD_POLICY.regex)
+    .withMessage(PASSWORD_POLICY.message),
   handleValidationErrors
 ];
 
@@ -198,5 +209,6 @@ module.exports = {
   validateElection,
   validateCandidate,
   validateFeedback,
-  validateContact
+  validateContact,
+  PASSWORD_POLICY
 };

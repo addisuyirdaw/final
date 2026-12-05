@@ -36,25 +36,49 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     // 1. Initial user session load (runs once on mount)
-    try {
-      const savedUser = localStorage.getItem("user");
-      if (savedUser) {
-        const userData = JSON.parse(savedUser);
-        if (userData.token && isTokenExpired(userData.token)) {
-          // Clean up expired session
-          localStorage.removeItem("user");
-          localStorage.removeItem("token");
-          sessionStorage.clear();
-        } else {
-          setUser(userData);
+    const initializeSession = async () => {
+      try {
+        const savedUser = localStorage.getItem("user");
+        if (savedUser) {
+          const userData = JSON.parse(savedUser);
+          if (userData.token && isTokenExpired(userData.token)) {
+            // Clean up expired session
+            localStorage.removeItem("user");
+            localStorage.removeItem("token");
+            sessionStorage.clear();
+            setLoading(false);
+            return;
+          }
+          
+          // Verify session against backend before trusting localStorage
+          try {
+            const profileResponse = await apiService.get('/api/auth/profile');
+            if (profileResponse.success) {
+              // Backend confirms session is valid
+              setUser(userData);
+              setLoading(false);
+              return;
+            }
+          } catch (profileError) {
+            // Backend verification failed — session is invalid or user is deactivated/restricted
+            console.warn("Session verification failed:", profileError.message);
+            localStorage.removeItem("user");
+            localStorage.removeItem("token");
+            sessionStorage.clear();
+            setLoading(false);
+            return;
+          }
         }
+      } catch (err) {
+        console.error("Session initialization error:", err);
+        localStorage.removeItem("user");
+        localStorage.removeItem("token");
+        sessionStorage.clear();
       }
-    } catch {
-      localStorage.removeItem("user");
-      localStorage.removeItem("token");
-      sessionStorage.clear();
-    }
-    setLoading(false);
+      setLoading(false);
+    };
+
+    initializeSession();
 
     // 2. Snappy auto-logout check (runs every 5 seconds without triggering state updates if valid)
     const interval = setInterval(() => {
@@ -103,8 +127,8 @@ export const AuthProvider = ({ children }) => {
 
       return studentUser;
     } catch (error) {
-      // Handle restricted account — blocked at login
-      if (error.response?.data?.isRestricted || error.status === 403) {
+      // Handle restricted account — only redirect to /blocked if explicitly marked as restricted
+      if (error.response?.data?.isRestricted === true) {
         const reason = error.response?.data?.reason || "Violation of community guidelines";
         // Store minimal info for the blocked page to display the reason
         localStorage.setItem("user", JSON.stringify({ isRestricted: true, restrictionReason: reason }));

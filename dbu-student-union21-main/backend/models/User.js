@@ -169,6 +169,33 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
 	return await bcrypt.compare(enteredPassword, this.password);
 };
 
+// Static method to validate password against policy
+userSchema.statics.validatePassword = function (password) {
+	const PASSWORD_POLICY = {
+		minLength: 8,
+		requireUppercase: true,
+		requireLowercase: true,
+		requireDigit: true,
+		requireSymbol: true,
+		regex: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])/,
+		message: 'Password must contain uppercase, lowercase, digit, and symbol'
+	};
+
+	if (!password) {
+		return { valid: false, error: 'Password is required' };
+	}
+
+	if (password.length < PASSWORD_POLICY.minLength) {
+		return { valid: false, error: `Password must be at least ${PASSWORD_POLICY.minLength} characters long` };
+	}
+
+	if (!PASSWORD_POLICY.regex.test(password)) {
+		return { valid: false, error: PASSWORD_POLICY.message };
+	}
+
+	return { valid: true };
+};
+
 // Create the User model
 const User = mongoose.model("User", userSchema);
 
