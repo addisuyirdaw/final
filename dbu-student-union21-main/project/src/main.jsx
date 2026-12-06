@@ -7,6 +7,11 @@ import App from "./App.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import { FeatureVisibilityProvider } from "./contexts/FeatureVisibilityContext.jsx";
 import "./index.css";
+import { installPreloadErrorRecovery } from "./utils/preloadRecovery.js";
+
+if (typeof window !== "undefined") {
+	installPreloadErrorRecovery(window);
+}
 
 // Configure global Axios defaults and request interceptor for Localtunnel bypass
 axios.defaults.headers.common["bypass-tunnel-reminder"] = "true";
