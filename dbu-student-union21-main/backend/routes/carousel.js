@@ -4,7 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const Carousel = require('../models/Carousel');
-const { protect, adminOnly } = require('../middleware/auth');
+const { protect, carouselAdminOnly } = require('../middleware/auth');
 
 // --- Multer Storage Config ---
 const uploadsDir = path.join(__dirname, '../uploads/carousel');
@@ -51,7 +51,7 @@ router.get('/get', async (req, res) => {
 
 // @route  GET /api/carousel/all
 // @desc   Fetch ALL slides including inactive (admin only)
-router.get('/all', protect, adminOnly, async (req, res) => {
+router.get('/all', protect, carouselAdminOnly, async (req, res) => {
   try {
     const slides = await Carousel.find()
       .sort({ order: 1, createdAt: -1 })
@@ -65,7 +65,7 @@ router.get('/all', protect, adminOnly, async (req, res) => {
 
 // @route  POST /api/carousel/upload
 // @desc   Upload a new carousel slide (admin only)
-router.post('/upload', protect, adminOnly, upload.single('image'), async (req, res) => {
+router.post('/upload', protect, carouselAdminOnly, upload.single('image'), async (req, res) => {
   try {
     const {
       title = '',
@@ -135,7 +135,7 @@ router.post('/upload', protect, adminOnly, upload.single('image'), async (req, r
 
 // @route  PATCH /api/carousel/reorder
 // @desc   Persist ordered slide IDs or explicit { id, order } array (admin only)
-router.patch('/reorder', protect, adminOnly, async (req, res) => {
+router.patch('/reorder', protect, carouselAdminOnly, async (req, res) => {
   try {
     const { slideIds, orders } = req.body;
     const ops = [];
@@ -184,7 +184,7 @@ router.patch('/reorder', protect, adminOnly, async (req, res) => {
 
 // @route  PATCH /api/carousel/:id
 // @desc   Update slide metadata, image, order, or isActive (admin only)
-router.patch('/:id', protect, adminOnly, upload.single('image'), async (req, res) => {
+router.patch('/:id', protect, carouselAdminOnly, upload.single('image'), async (req, res) => {
   try {
     const { title, description, caption, ctaText, ctaUrl, tag, order, isActive, imageUrl } = req.body;
     const update = {};
@@ -226,7 +226,7 @@ router.patch('/:id', protect, adminOnly, upload.single('image'), async (req, res
 
 // @route  DELETE /api/carousel/:id
 // @desc   Delete a carousel slide (admin only)
-router.delete('/:id', protect, adminOnly, async (req, res) => {
+router.delete('/:id', protect, carouselAdminOnly, async (req, res) => {
   try {
     const slide = await Carousel.findById(req.params.id);
     if (!slide) return res.status(404).json({ success: false, message: 'Slide not found' });

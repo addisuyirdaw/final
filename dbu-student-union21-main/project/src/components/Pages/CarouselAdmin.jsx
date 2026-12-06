@@ -21,6 +21,7 @@ import {
   LayoutTemplate,
 } from "lucide-react";
 import { apiService, resolveAssetUrl } from "../../services/api";
+import { canManageCarousel } from "../Auth/AdminRoute";
 
 const EMPTY_FORM = {
   title: "",
@@ -65,15 +66,7 @@ export const CarouselAdmin = () => {
     setTimeout(() => setToast(null), 3500);
   }, []);
 
-  const privilegedRoles = [
-    "admin",
-    "system_admin",
-    "council_president",
-    "council_secretary",
-    "clubs_coordinator",
-    "academic_affairs",
-  ];
-  const isPrivileged = Boolean(user?.isAdmin || privilegedRoles.includes(user?.role));
+  const isPrivileged = canManageCarousel(user);
 
   const fetchSlides = useCallback(async () => {
     try {
@@ -311,7 +304,7 @@ export const CarouselAdmin = () => {
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Homepage Hero Carousel Manager</h1>
             <p className="text-slate-300 text-sm mt-1">
-              Publish, order, and preview hero slides displayed on the public TemariNet homepage.
+              Create, preview, publish, and order official hero slides. Club promotions are submitted for review through Club Publishing Studio.
             </p>
           </div>
           <div className="flex items-center gap-3">

@@ -188,7 +188,7 @@ const checkIsClubAuthorized = (club, user) => {
 		getLeaderId(club.leadership?.secretary) === userIdStr ||
 		getLeaderId(club.leadership?.treasurer) === userIdStr;
 
-	if (isLeader || isGlobalClubOversight(user)) {
+	if (isLeader || isGlobalClubOversight(user) || isAssignedClubManager(club, user)) {
 		return true;
 	}
 
@@ -222,6 +222,40 @@ const adminOnly = (req, res, next) => {
 	return res.status(403).json({
 		success: false,
 		message: "Access denied. Higher privileges required.",
+	});
+};
+
+const carouselAdminOnly = (req, res, next) => {
+	if (!req.user) {
+		return res.status(401).json({
+			success: false,
+			message: "Not authorized",
+		});
+	}
+
+	const userIdentifier = (req.user.studentId || req.user.username || "").toLowerCase().trim();
+	const isClubUser =
+		[
+			"club_admin",
+			"club_leader",
+			"club_coordinator",
+			"CLUB_ADMIN",
+			"clubAdmin",
+			"CLUB_REP",
+			"club_rep",
+		].includes(req.user.role) ||
+		Boolean(req.user.clubId) ||
+		Boolean(req.user.club) ||
+		(req.user.role === "president" && userIdentifier !== "dbu10101020");
+	const isUnionPresident = userIdentifier === "dbu10101020";
+
+	if (!isClubUser && (isElevatedAdmin(req.user) || isUnionPresident)) {
+		return next();
+	}
+
+	return res.status(403).json({
+		success: false,
+		message: "Access denied. Official homepage carousel management privileges required.",
 	});
 };
 
@@ -536,6 +570,7 @@ const clubPostAuthorize = async (req, res, next) => {
 module.exports = {
 	protect,
 	adminOnly,
+	carouselAdminOnly,
 	clubAdminOnly,
 	presidentOnly,
 	isPresidentOrElectoralAdmin,

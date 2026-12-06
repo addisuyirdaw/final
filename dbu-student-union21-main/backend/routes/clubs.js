@@ -2821,7 +2821,10 @@ const uploadPostImage = multer({
 
 // Prevent non-global-admins from creating Directives or self-featuring on homepage
 const guardPrivilegedClubPostFields = (req, res, next) => {
-  if (!isGlobalClubOversight(req.user)) {
+  const isClubManagedUser =
+    ['club_admin', 'club_leader', 'club_coordinator', 'CLUB_ADMIN', 'clubAdmin', 'CLUB_REP', 'club_rep'].includes(req.user.role) ||
+    Boolean(req.user.clubId);
+  if (!isGlobalClubOversight(req.user) || isClubManagedUser) {
     if (req.body?.type === 'Directive') {
       return res.status(403).json({
         success: false,

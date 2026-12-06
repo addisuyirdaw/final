@@ -91,9 +91,10 @@ export function ClubManagePage() {
       club &&
       isAssignedClubAdministrator(club, user) &&
       !isAuthorizedClubManager(club, user) &&
-      section !== "certificates"
+      section !== "certificates" &&
+      section !== "posts"
     ) {
-      navigate(`/clubs/${clubId}/manage/certificates`, { replace: true });
+      navigate(`/clubs/${clubId}/manage/posts`, { replace: true });
     }
   }, [club, clubId, navigate, section, user]);
 
@@ -148,9 +149,9 @@ export function ClubManagePage() {
   }
 
   const hasFullManagementAccess = isAuthorizedClubManager(club, user);
-  const isCertificateOnlyAdmin =
+  const isRestrictedClubAdmin =
     isAssignedClubAdministrator(club, user) && !hasFullManagementAccess;
-  const authorized = hasFullManagementAccess || isCertificateOnlyAdmin;
+  const authorized = hasFullManagementAccess || isRestrictedClubAdmin;
 
   if (!authorized) {
     return (
@@ -186,10 +187,14 @@ export function ClubManagePage() {
     ? club.members.filter((m) => m?.status === "pending").length
     : 0;
   const logoUrl = getClubLogoUrl(club);
-  const visibleSections = isCertificateOnlyAdmin
-    ? SECTIONS.filter((item) => item.id === "certificates")
+  const visibleSections = isRestrictedClubAdmin
+    ? SECTIONS.filter((item) => ["posts", "certificates"].includes(item.id))
     : SECTIONS;
-  const displayedSection = isCertificateOnlyAdmin ? "certificates" : activeSection;
+  const displayedSection = isRestrictedClubAdmin
+    ? section === "certificates"
+      ? "certificates"
+      : "posts"
+    : activeSection;
 
   const renderSection = () => {
     switch (displayedSection) {

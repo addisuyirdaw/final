@@ -32,9 +32,9 @@ const signToken = (user) =>
 
 describe('Club Publishing, Moderation, and Carousel System', () => {
   let mongod;
-  let clubLeader, clubMember, otherLeader, universityAdmin;
+  let clubLeader, clubMember, otherLeader, universityAdmin, clubAdmin, systemAdmin, unionPresident;
   let clubA, clubB;
-  let token, otherToken, memberToken, adminToken;
+  let token, otherToken, memberToken, adminToken, clubAdminToken, systemAdminToken, presidentToken;
   let testPost;
   const createdUploadPaths = [];
 
@@ -140,10 +140,42 @@ describe('Club Publishing, Moderation, and Carousel System', () => {
       ],
     });
 
+    clubAdmin = await User.create({
+      name: 'Assigned Club Admin',
+      username: 'dbu10001005',
+      email: 'clubadmin@test.com',
+      password: 'Password@123',
+      role: 'club_admin',
+      clubId: clubA._id,
+      isActive: true,
+    });
+
+    systemAdmin = await User.create({
+      name: 'System Admin',
+      username: 'dbu10001006',
+      email: 'systemadmin@test.com',
+      password: 'Password@123',
+      role: 'system_admin',
+      isAdmin: true,
+      isActive: true,
+    });
+
+    unionPresident = await User.create({
+      name: 'Union President',
+      username: 'dbu10101020',
+      email: 'unionpresident@test.com',
+      password: 'Password@123',
+      role: 'president',
+      isActive: true,
+    });
+
     token = signToken(clubLeader);
     otherToken = signToken(otherLeader);
     memberToken = signToken(clubMember);
     adminToken = signToken(universityAdmin);
+    clubAdminToken = signToken(clubAdmin);
+    systemAdminToken = signToken(systemAdmin);
+    presidentToken = signToken(unionPresident);
   });
 
   afterAll(async () => {
@@ -247,6 +279,46 @@ describe('Club Publishing, Moderation, and Carousel System', () => {
           isFeaturedOnHome: true,
         });
       expect(selfFeatureRes.status).toBe(403);
+    });
+
+    it('allows an assigned Club Admin to submit a promotional post for review without publishing it as featured', async () => {
+      const res = await request(app)
+        .post(`/api/clubs/${clubA._id}/posts`)
+        .set('Authorization', `Bearer ${clubAdminToken}`)
+        .field('title', 'Club Promotion')
+        .field('content', 'Join our upcoming club activity.')
+        .field('type', 'Announcement')
+        .field('status', 'published')
+        .field('requestHomepageFeature', 'true')
+        .attach('image', TINY_PNG_BUFFER, {
+          filename: 'club-promotion.png',
+          contentType: 'image/png',
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.post.moderationStatus).toBe('pending');
+      expect(res.body.post.isFeaturedOnHome).toBe(false);
+      createdUploadPaths.push(res.body.post.image);
+
+      const postsRes = await request(app)
+        .get(`/api/clubs/${clubA._id}/posts`)
+        .set('Authorization', `Bearer ${clubAdminToken}`);
+      expect(postsRes.status).toBe(200);
+      expect(postsRes.body.posts.some((post) => String(post._id) === String(res.body.post._id))).toBe(true);
+    });
+
+    it('does not allow a Club Admin to self-approve a homepage promotion', async () => {
+      const res = await request(app)
+        .post(`/api/clubs/${clubA._id}/posts`)
+        .set('Authorization', `Bearer ${clubAdminToken}`)
+        .send({
+          title: 'Self-approved Promotion',
+          content: 'This must wait for review.',
+          type: 'Announcement',
+          isFeaturedOnHome: true,
+        });
+
+      expect(res.status).toBe(403);
     });
   });
 
@@ -427,6 +499,68 @@ describe('Club Publishing, Moderation, and Carousel System', () => {
           contentType: 'image/png',
         });
       expect(res.status).toBe(403);
+    });
+
+    it('allows the System Admin and Union President, but not Club Admins, to manage official slides', async () => {
+      const clubUpload = await request(app)
+        .post('/api/carousel/upload')
+        .set('Authorization', `Bearer ${clubAdminToken}`)
+        .field('title', 'Club Slide')
+        .attach('image', TINY_PNG_BUFFER, {
+          filename: 'club-slide.png',
+          contentType: 'image/png',
+        });
+      expect(clubUpload.status).toBe(403);
+
+      const systemUpload = await request(app)
+        .post('/api/carousel/upload')
+        .set('Authorization', `Bearer ${systemAdminToken}`)
+        .field('title', 'System Admin Slide')
+        .attach('image', TINY_PNG_BUFFER, {
+          filename: 'system-slide.png',
+          contentType: 'image/png',
+        });
+      expect(systemUpload.status).toBe(201);
+      createdUploadPaths.push(systemUpload.body.slide.imageUrl);
+
+      const presidentUpload = await request(app)
+        .post('/api/carousel/upload')
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .field('title', 'President Slide')
+        .attach('image', TINY_PNG_BUFFER, {
+          filename: 'president-slide.png',
+          contentType: 'image/png',
+        });
+      expect(presidentUpload.status).toBe(201);
+      createdUploadPaths.push(presidentUpload.body.slide.imageUrl);
+      expect(presidentUpload.body.slide.isActive).toBe(true);
+
+      const presidentManagerList = await request(app)
+        .get('/api/carousel/all')
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(presidentManagerList.status).toBe(200);
+
+      const presidentEdit = await request(app)
+        .patch(`/api/carousel/${presidentUpload.body.slide._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`)
+        .send({ title: 'Updated President Slide' });
+      expect(presidentEdit.status).toBe(200);
+      expect(presidentEdit.body.slide.title).toBe('Updated President Slide');
+
+      const clubManagerList = await request(app)
+        .get('/api/carousel/all')
+        .set('Authorization', `Bearer ${clubAdminToken}`);
+      expect(clubManagerList.status).toBe(403);
+
+      const presidentDelete = await request(app)
+        .delete(`/api/carousel/${presidentUpload.body.slide._id}`)
+        .set('Authorization', `Bearer ${presidentToken}`);
+      expect(presidentDelete.status).toBe(200);
+
+      const systemDelete = await request(app)
+        .delete(`/api/carousel/${systemUpload.body.slide._id}`)
+        .set('Authorization', `Bearer ${systemAdminToken}`);
+      expect(systemDelete.status).toBe(200);
     });
 
     it('admin creates active + draft slides, edits metadata, reorders, and homepage /get returns only active slides in order', async () => {
