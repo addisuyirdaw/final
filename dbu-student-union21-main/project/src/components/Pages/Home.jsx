@@ -66,9 +66,9 @@ const DEFAULT_CAROUSEL_SLIDES = [
     id: "default-slide-3",
     imageUrl: "/image.png/5976613440006589280.jpg",
     tag: "Campus Life",
-    title: "Empowering Student Organizations & Community Impact",
+    title: "Empowering Student Clubs & Community Impact",
     description:
-      "Discover upcoming academic seminars, volunteer initiatives, innovation hubs, and student-led events across DBU.",
+      "Discover club activities, volunteer initiatives, innovation projects, and student-led events across DBU.",
     ctaText: "Browse Upcoming Events",
     ctaUrl: "/events",
   },
@@ -102,7 +102,7 @@ const FALLBACK_LEADERS = [
 ];
 
 export const Home = () => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   // Redirect admin users directly to dashboard — public landing showcase is for guests & students
@@ -170,8 +170,13 @@ export const Home = () => {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (user) {
+      setCarouselLoading(false);
+      return;
+    }
     fetchCarousel();
-  }, [fetchCarousel]);
+  }, [authLoading, fetchCarousel, user]);
 
   useEffect(() => {
     setCurrentSlide((current) =>
@@ -198,13 +203,13 @@ export const Home = () => {
   // Keep exactly one timer for the current slide set and pause state.
   useEffect(() => {
     return startHeroCarouselAutoplay({
-      slideCount: carouselSlides.length,
+      slideCount: user || authLoading ? 0 : carouselSlides.length,
       isAutoPlaying,
       isHovered,
       prefersReducedMotion,
       onAdvance: advanceSlide,
     });
-  }, [advanceSlide, carouselSlides.length, isAutoPlaying, isHovered, prefersReducedMotion]);
+  }, [advanceSlide, authLoading, carouselSlides.length, isAutoPlaying, isHovered, prefersReducedMotion, user]);
 
   const nextSlide = useCallback(() => {
     setCurrentSlide((current) => getNextHeroSlideIndex(current, carouselSlides.length));
@@ -406,7 +411,8 @@ export const Home = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* 1. INSTITUTIONAL HERO CAROUSEL */}
+      {/* 1. PUBLIC INSTITUTIONAL HERO CAROUSEL */}
+      {!user && !authLoading && (
       <section
         className="relative isolate w-full max-w-[100vw] min-w-0 min-h-[720px] sm:min-h-[720px] lg:min-h-[580px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
         onMouseEnter={() => setIsHovered(true)}
@@ -531,6 +537,7 @@ export const Home = () => {
           <div className="sr-only">Loading campus highlights...</div>
         )}
       </section>
+      )}
 
       {/* 2. INSTITUTIONAL METRICS STRIP */}
       <section className="bg-[#0B2240] text-white border-b border-slate-200">
@@ -1003,7 +1010,7 @@ export const Home = () => {
             Active Participation Across Every Campus
           </h2>
           <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto mb-6">
-            Sign in with your Debre Berhan University student credentials to join student organizations, vote in elections, and access campus services.
+            Sign in with your Debre Berhan University student credentials to join student clubs, vote in elections, and access campus services.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link

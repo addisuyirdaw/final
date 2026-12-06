@@ -104,7 +104,7 @@ export function ClubCard({ club, user }) {
         </div>
 
         <p className="mt-3.5 text-sm text-slate-600 leading-relaxed line-clamp-2">
-          {club.description || "Student organization at Debre Berhan University."}
+          {club.description || "Student club at Debre Berhan University."}
         </p>
       </div>
 

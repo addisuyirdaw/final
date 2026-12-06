@@ -35,6 +35,7 @@ const getCertificateRole = (eligibility) =>
 
 const statusClassName = (status) => {
   if (status === "VALID") return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  if (status === "PENDING") return "bg-amber-50 text-amber-800 border-amber-200";
   if (status === "REVOKED") return "bg-rose-50 text-rose-800 border-rose-200";
   return "bg-slate-100 text-slate-700 border-slate-200";
 };
@@ -131,6 +132,16 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
         toast.success("A valid certificate is already registered for this member.");
         return;
       }
+      const pendingCertificate = certificates.find(
+        (certificate) =>
+          String(certificate.studentId) === memberId &&
+          certificate.role === role &&
+          certificate.status === "PENDING"
+      );
+      if (pendingCertificate) {
+        toast("This certificate request is not released yet and is awaiting administrator review.");
+        return;
+      }
 
       const joinedAt = member.joinedAt || member.createdAt || new Date().toISOString();
       const issuedAt = new Date();
@@ -149,6 +160,12 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
         startDateGC: formatServiceDate(joinedAt),
         endDateGC: formatServiceDate(issuedAt),
       });
+
+      if (result?.success && result.certificate?.status === "PENDING") {
+        toast.success("Certificate request submitted for administrator review.");
+        await loadData(true);
+        return;
+      }
 
       const certificateNumber =
         typeof result?.certificate?.certificateNumber === "string"
@@ -282,7 +299,7 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
             </h3>
             <p className={`mt-1 text-sm ${issuanceEnabled ? "text-emerald-900" : "text-amber-900"}`}>
               {issuanceEnabled
-                ? "Authorized issuers can issue certificates for eligible club members."
+                ? "Eligible club members may request certificates; administrators review each one before release."
                 : "No new certificates can be issued while paused. Existing certificates remain accessible and verifiable."}
             </p>
           </div>
@@ -337,6 +354,12 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                       certificate.role === role &&
                       certificate.status === "VALID"
                   );
+                  const hasPendingCertificate = certificates.some(
+                    (certificate) =>
+                      String(certificate.studentId) === memberId &&
+                      certificate.role === role &&
+                      certificate.status === "PENDING"
+                  );
                   const isIssuing = Boolean(issuingMembers[memberId]);
 
                   return (
@@ -347,7 +370,7 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                       <td className="px-4 py-3">
                         {memberCertificate ? (
                           <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${statusClassName(memberCertificate.status)}`}>
-                            {memberCertificate.status} · {memberCertificate.role}
+                            {memberCertificate.status === "PENDING" ? "NOT RELEASED" : memberCertificate.status} · {memberCertificate.role}
                           </span>
                         ) : (
                           <span className="text-slate-500">No certificate</span>
@@ -361,6 +384,8 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                             <span className="text-rose-700" title={check.message}>
                               Eligibility unavailable
                             </span>
+                          ) : hasPendingCertificate ? (
+                            <span className="text-amber-800">Not released · awaiting admin review</span>
                           ) : check.eligible && !hasValidCertificate ? (
                             <>
                               <span className="inline-flex items-center gap-1 text-emerald-700">
@@ -373,14 +398,14 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                                 disabled={isIssuing || !memberId || !issuanceEnabled}
                                 className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                               >
-                                {isIssuing ? "Issuing…" : `Issue ${role === "Club Representative" ? "representative " : ""}certificate`}
+                                {isIssuing ? "Submitting…" : `Request ${role === "Club Representative" ? "representative " : ""}certificate review`}
                               </button>
                             </>
                           ) : hasValidCertificate ? (
                             <span className="text-emerald-700">Already issued</span>
                           ) : (
                             <span className="text-amber-800" title={check.message}>
-                              Not eligible · {check.percentage ?? 0}% attendance
+                              Certificate request is not available yet
                             </span>
                           )}
                         </div>
@@ -426,21 +451,25 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                       <span className="font-mono text-xs text-slate-500">{certificate.studentUsername || "—"}</span>
                     </td>
                     <td className="px-4 py-3 text-slate-700">{certificate.role || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{formatDate(certificate.issueDate)}</td>
+                    <td className="px-4 py-3 text-slate-600">{formatDate(certificate.issueDate || certificate.createdAt)}</td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${statusClassName(certificate.status)}`}>
                         {certificate.status}
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <a
-                        href={getPublicVerificationUrl(certificate.certificateNumber)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-900"
-                      >
-                        Verify <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+                      {certificate.status === "VALID" ? (
+                        <a
+                          href={getPublicVerificationUrl(certificate.certificateNumber)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-900"
+                        >
+                          Verify <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      ) : (
+                        <span className="text-amber-800">Not released</span>
+                      )}
                     </td>
                   </tr>
                 ))}

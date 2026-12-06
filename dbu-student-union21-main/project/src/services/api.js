@@ -1202,8 +1202,8 @@ class ApiService {
   // ── Certificate Verification System ───────────────────────────────────────
 
   /**
-   * Issue a new certificate (or return existing one for same student+club+role).
-   * Requires authentication — the backend uses the logged-in user as issuedBy.
+   * Submit a certificate request (or return an existing request/certificate).
+   * An administrator must review and release new requests before member access.
    */
   async issueCertificate(payload) {
     try {
@@ -1249,6 +1249,14 @@ class ApiService {
     return this.request('/certificates/revoke', {
       method: 'POST',
       body: JSON.stringify({ certificateNumber, reason }),
+    });
+  }
+
+  /** Admin: release a reviewed pending certificate to its member */
+  async releaseCertificate(certificateNumber) {
+    return this.request('/certificates/release', {
+      method: 'POST',
+      body: JSON.stringify({ certificateNumber }),
     });
   }
 

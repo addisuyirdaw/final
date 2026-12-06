@@ -4,7 +4,6 @@ const mongoose = require('mongoose');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
 const Club = require('../models/Club');
-const SystemConfig = require('../models/SystemConfig');
 const { resolveCurrentCertificateSignatories } = require('../services/certificateSignatories');
 const {
   protect,
@@ -33,6 +32,11 @@ const LEADERSHIP_CERT_ROLES = [
   'treasurer',
   'officer',
 ];
+
+const hasAmharicOnlyText = (value) => {
+  const text = String(value || '');
+  return /[\u1200-\u137F]/.test(text) && !/[A-Za-z]/.test(text);
+};
 
 async function verifyCertificateIssuanceAuthority({ requester, targetUser, club, requestedRole }) {
   const requesterId = String(requester._id || requester.id || '');
@@ -77,29 +81,6 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
     }
 
     if (!isTargetClubLeader) {
-      let attendanceRatioRequired = true;
-      try {
-        const cfg = await SystemConfig.findOne({ _key: 'global' }).lean();
-        if (cfg && typeof cfg.attendanceRatioRequired === 'boolean') {
-          attendanceRatioRequired = cfg.attendanceRatioRequired;
-        }
-      } catch (_) { /* default required */ }
-
-      if (attendanceRatioRequired) {
-        const totalHeld = club.totalEventsHeld || 0;
-        const attended = approvedMember.attendanceCount || 0;
-        const requiredPercent = club.minAttendanceForCertificate || 75;
-        const percentage = totalHeld > 0 ? Math.round((attended / totalHeld) * 100) : 0;
-
-        if (percentage < requiredPercent) {
-          return {
-            authorized: false,
-            status: 403,
-            message: `Access denied. Minimum club attendance (${requiredPercent}%) is required for certificate issuance.`,
-          };
-        }
-      }
-
       const normalizedRequestedRole = String(requestedRole || '').trim().toLowerCase();
       if (LEADERSHIP_CERT_ROLES.includes(normalizedRequestedRole)) {
         return {
@@ -116,7 +97,7 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
 
 // ────────────────────────────────────────────────────────────────────────────
 // POST /api/certificates/issue
-// Issue (or retrieve existing) certificate for an eligible student + club + role
+// Submit a certificate request or retrieve the existing request/released certificate
 // Auth: Verified privileged official, verified club leader for their club, or eligible self-claiming member
 // ────────────────────────────────────────────────────────────────────────────
 router.post('/issue', protect, async (req, res) => {
@@ -143,7 +124,7 @@ router.post('/issue', protect, async (req, res) => {
     }
 
     const [targetUser, club] = await Promise.all([
-      User.findById(studentId).select('name username department year profileImage isActive'),
+      User.findById(studentId).select('name nameAm username department year profileImage isActive'),
       Club.findById(clubId),
     ]);
 
@@ -199,6 +180,28 @@ router.post('/issue', protect, async (req, res) => {
       });
     }
 
+    const pending = await Certificate.findOne({
+      studentId: canonicalStudentId,
+      clubId: canonicalClubId,
+      role: String(role).trim(),
+      status: 'PENDING',
+    }).sort({ createdAt: -1 });
+    if (pending) {
+      return res.status(200).json({
+        success: true,
+        isPending: true,
+        message: 'Your certificate request is awaiting administrator review and has not been released.',
+        certificate: {
+          _id: pending._id,
+          status: pending.status,
+          studentName: pending.studentName,
+          clubName: pending.clubName,
+          role: pending.role,
+          createdAt: pending.createdAt,
+        },
+      });
+    }
+
     if (club.certificateDownloadEnabled === false) {
       return res.status(403).json({
         success: false,
@@ -212,6 +215,26 @@ router.post('/issue', protect, async (req, res) => {
         success: false,
         message: 'Certificate issuance is blocked because official signatory records are incomplete or ambiguous.',
         missing: signatoryResolution.missing,
+      });
+    }
+
+    const normalizedRole = String(role).trim().toLowerCase();
+    const resolvedRoleAm = String(
+      roleAm ||
+      ({
+        'active member': 'ንቁ አባል',
+        'club representative': 'የክለብ ተወካይ',
+      }[normalizedRole] || '')
+    ).trim();
+    const resolvedClubNameAm = String(clubNameAm || club.nameAm || '').trim();
+    if (
+      !hasAmharicOnlyText(targetUser.nameAm) ||
+      !hasAmharicOnlyText(resolvedClubNameAm) ||
+      !hasAmharicOnlyText(resolvedRoleAm)
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "A certificate request requires the student's registered Amharic name and the club's and role's official Amharic names.",
       });
     }
 
@@ -235,15 +258,16 @@ router.post('/issue', protect, async (req, res) => {
       verificationCode,
       studentId: canonicalStudentId,
       studentName: canonicalStudentName,
+      studentNameAm: targetUser.nameAm,
       studentUsername: targetUser.username,
       studentDepartment: targetUser.department,
       studentYear: targetUser.year,
       profileImage: targetUser.profileImage,
       clubId: canonicalClubId,
       clubName: canonicalClubName,
-      clubNameAm,
+      clubNameAm: resolvedClubNameAm,
       role: String(role).trim(),
-      roleAm,
+      roleAm: resolvedRoleAm,
       issueDate,
       joinedAt: joinedAt ? new Date(joinedAt) : undefined,
       startDateGC,
@@ -252,27 +276,23 @@ router.post('/issue', protect, async (req, res) => {
       endDateEC,
       signatories: signatoryResolution.signatories,
       signatoriesHash,
-      issuedBy: req.user._id?.toString() || req.user.id?.toString(),
-      issuedByName: req.user.name,
+      requestedBy: req.user._id?.toString() || req.user.id?.toString(),
+      requestedByName: req.user.name,
       verificationHash,
+      status: 'PENDING',
     });
 
-    return res.status(201).json({
+    return res.status(202).json({
       success: true,
-      isExisting: false,
+      isPending: true,
+      message: 'Your certificate request is awaiting administrator review and has not been released.',
       certificate: {
-        certificateNumber: cert.certificateNumber,
-        verificationCode: cert.verificationCode,
+        _id: cert._id,
         status: cert.status,
-        issueDate: cert.issueDate,
         studentName: cert.studentName,
         clubName: cert.clubName,
         role: cert.role,
-        startDateGC: cert.startDateGC,
-        endDateGC: cert.endDateGC,
-        startDateEC: cert.startDateEC,
-        endDateEC: cert.endDateEC,
-        signatories: cert.signatories,
+        createdAt: cert.createdAt,
       },
     });
   } catch (err) {
@@ -308,6 +328,15 @@ router.get('/verify/:certNumber', async (req, res) => {
         success: false,
         found: false,
         message: 'Certificate not found. This certificate number does not exist in the DBU Student Union registry.',
+      });
+    }
+
+    if (cert.status === 'PENDING') {
+      return res.status(404).json({
+        success: false,
+        found: false,
+        status: 'PENDING',
+        message: 'This certificate has not been released by the administrator.',
       });
     }
 
@@ -430,7 +459,17 @@ router.get('/student/:studentId', protect, async (req, res) => {
       .select('-verificationHash -signatoriesHash')
       .sort({ createdAt: -1 });
 
-    return res.status(200).json({ success: true, certificates: certs });
+    const certificates = certs.map((certificate) => {
+      if (certificate.status !== 'PENDING') return certificate;
+      const pending = certificate.toObject();
+      delete pending.certificateNumber;
+      delete pending.verificationCode;
+      delete pending.issueDate;
+      delete pending.signatories;
+      return pending;
+    });
+
+    return res.status(200).json({ success: true, certificates });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch student certificates' });
   }
@@ -485,7 +524,7 @@ router.post('/revoke', protect, adminOnly, async (req, res) => {
     }
 
     const cert = await Certificate.findOneAndUpdate(
-      { certificateNumber },
+      { certificateNumber, status: 'VALID' },
       {
         status: 'REVOKED',
         revokeReason: reason || 'Revoked by administrator',
@@ -506,6 +545,69 @@ router.post('/revoke', protect, adminOnly, async (req, res) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
+// POST /api/certificates/release
+// Admin: release a reviewed pending certificate to its member
+// ────────────────────────────────────────────────────────────────────────────
+router.post('/release', protect, adminOnly, async (req, res) => {
+  try {
+    const { certificateNumber } = req.body;
+    if (!certificateNumber) {
+      return res.status(400).json({ success: false, message: 'certificateNumber is required' });
+    }
+
+    const cert = await Certificate.findOne({
+      certificateNumber,
+      status: 'PENDING',
+    }).select('+verificationHash +signatoriesHash');
+
+    if (!cert) {
+      return res.status(404).json({ success: false, message: 'Pending certificate request not found' });
+    }
+    if (!cert.verifyIntegrity()) {
+      return res.status(409).json({ success: false, message: 'Certificate integrity validation failed; it cannot be released.' });
+    }
+    const signers = [cert.signatories?.president, cert.signatories?.studentDean];
+    if (
+      signers.some((signer) => !signer) ||
+      !hasAmharicOnlyText(cert.studentNameAm) ||
+      !hasAmharicOnlyText(cert.clubNameAm) ||
+      !hasAmharicOnlyText(cert.roleAm) ||
+      signers.some((signer) =>
+        !signer.name ||
+        !hasAmharicOnlyText(signer.nameAm) ||
+        !signer.title ||
+        !hasAmharicOnlyText(signer.titleAm) ||
+        !signer.signatureUrl
+      )
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: 'Student, club, role, and official signatory bilingual details and signatures must be complete before release.',
+      });
+    }
+
+    cert.status = 'VALID';
+    cert.issuedBy = req.user._id?.toString() || req.user.id?.toString();
+    cert.issuedByName = req.user.name;
+    cert.releasedAt = new Date();
+    await cert.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Certificate released to the member.',
+      certificate: {
+        certificateNumber: cert.certificateNumber,
+        status: cert.status,
+        releasedAt: cert.releasedAt,
+      },
+    });
+  } catch (err) {
+    console.error('Certificate release error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to release certificate' });
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
 // POST /api/certificates/reactivate
 // Admin: reactivate a revoked certificate
 // ────────────────────────────────────────────────────────────────────────────
@@ -517,7 +619,7 @@ router.post('/reactivate', protect, adminOnly, async (req, res) => {
     }
 
     const cert = await Certificate.findOneAndUpdate(
-      { certificateNumber },
+      { certificateNumber, status: 'REVOKED' },
       {
         status: 'VALID',
         $unset: { revokeReason: 1, revokedAt: 1, revokedBy: 1 },

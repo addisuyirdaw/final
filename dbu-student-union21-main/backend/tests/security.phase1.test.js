@@ -26,9 +26,6 @@ const emailService = require('../utils/emailService');
 const {
   resolveCurrentCertificateSignatories,
 } = require('../services/certificateSignatories');
-const {
-  configureCertificateSignatoryPriorities,
-} = require('../scripts/configure-certificate-signatories');
 
 let mongod;
 let studentUser;
@@ -85,6 +82,7 @@ beforeEach(async () => {
 
   presidentUser = await User.create({
     name: 'Club President',
+    nameAm: 'የክለብ ፕሬዝዳንት',
     username: 'dbu20000001',
     email: 'clubpres@dbu.edu.et',
     password: hashedPassword,
@@ -110,6 +108,7 @@ beforeEach(async () => {
 
   otherStudentUser = await User.create({
     name: 'Another Student',
+    nameAm: 'ሌላ ተማሪ',
     username: 'dbu20000003',
     email: 'student2@dbu.edu.et',
     password: hashedPassword,
@@ -391,7 +390,14 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(res.status).toBe(403);
     });
 
-    it('blocks club member with insufficient attendance (<75%) from self-issuing', async () => {
+    it('allows an approved club member to request a certificate regardless of attendance', async () => {
+      const eligibility = await request(app)
+        .get(`/api/clubs/${club._id}/certificate/verify`)
+        .set('Authorization', `Bearer ${otherStudentToken}`);
+      expect(eligibility.status).toBe(200);
+      expect(eligibility.body.eligible).toBe(true);
+      expect(eligibility.body.percentage).toBeUndefined();
+
       const res = await request(app)
         .post('/api/certificates/issue')
         .set('Authorization', `Bearer ${otherStudentToken}`)
@@ -399,8 +405,11 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: otherStudentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(202);
+      expect(res.body.certificate.status).toBe('PENDING');
     });
 
     it('blocks regular member from forging a Club Representative / President certificate', async () => {
@@ -415,7 +424,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(res.status).toBe(403);
     });
 
-    it('allows an eligible approved member (>=75% attendance) to issue their own Active Member certificate', async () => {
+    it('submits a pending certificate for review and releases it only after admin approval', async () => {
       await Staff.updateOne(
         { title: 'Student union president', pageGroup: 'student_union' },
         { $set: { priority: 4 } }
@@ -454,19 +463,6 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           pageGroup: 'student_services',
         }).then((record) => record.priority)
       ).toBe(10);
-      const dryRun = await configureCertificateSignatoryPriorities();
-      expect(dryRun.applied).toBe(false);
-      expect(dryRun.changes).toHaveLength(2);
-      expect(
-        await Staff.findOne({
-          title: 'Student union president',
-          pageGroup: 'student_union',
-        }).then((record) => record.priority)
-      ).toBe(4);
-      const configuration = await configureCertificateSignatoryPriorities({
-        apply: true,
-      });
-      expect(configuration.applied).toBe(true);
 
       const eligibilityRes = await request(app)
         .get(`/api/clubs/${club._id}/certificate/verify`)
@@ -482,12 +478,14 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(res.status).toBe(201);
+      expect(res.status).toBe(202);
       expect(res.body.certificate.studentName).toBe(studentUser.name);
       expect(res.body.certificate.role).toBe('Active Member');
-      expect(res.body.certificate.signatories.president.name).toBe('Test Union Official');
-      expect(res.body.certificate.signatories.studentDean.name).toBe('Test Services Official');
+      expect(res.body.certificate.status).toBe('PENDING');
+      expect(res.body.certificate.certificateNumber).toBeUndefined();
       const configuredPresident = await Staff.findOne({
         title: 'Student union president',
         pageGroup: 'student_union',
@@ -496,8 +494,8 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         title: 'Dean of Student Affairs',
         pageGroup: 'student_services',
       });
-      expect(configuredPresident.priority).toBe(1);
-      expect(configuredDean.priority).toBe(1);
+      expect(configuredPresident.priority).toBe(4);
+      expect(configuredDean.priority).toBe(10);
       expect(
         await Staff.findOne({
           title: 'Student Union Vice President',
@@ -520,23 +518,52 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           role: 'Active Member',
         });
       expect(duplicateRes.status).toBe(200);
-      expect(duplicateRes.body.isExisting).toBe(true);
-      expect(duplicateRes.body.certificate.certificateNumber).toBe(
-        res.body.certificate.certificateNumber
+      expect(duplicateRes.body.isPending).toBe(true);
+
+      const pendingCertificate = await Certificate.findOne({
+        studentId: String(studentUser._id),
+        clubId: String(club._id),
+        role: 'Active Member',
+        status: 'PENDING',
+      });
+      expect(pendingCertificate).not.toBeNull();
+      const verificationBeforeRelease = await request(app).get(
+        `/api/certificates/verify/${pendingCertificate.certificateNumber}`
       );
+      expect(verificationBeforeRelease.status).toBe(404);
+      expect(verificationBeforeRelease.body.message).toMatch(/not been released/i);
+
+      const pendingStudentCertificates = await request(app)
+        .get(`/api/certificates/student/${studentUser._id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(pendingStudentCertificates.body.certificates[0].status).toBe('PENDING');
+      expect(pendingStudentCertificates.body.certificates[0].certificateNumber).toBeUndefined();
+      expect(pendingStudentCertificates.body.certificates[0].verificationCode).toBeUndefined();
+
+      const releaseRes = await request(app)
+        .post('/api/certificates/release')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({ certificateNumber: pendingCertificate.certificateNumber });
+      expect(releaseRes.status).toBe(403);
+
+      const adminReleaseRes = await request(app)
+        .post('/api/certificates/release')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ certificateNumber: pendingCertificate.certificateNumber });
+      expect(adminReleaseRes.status).toBe(200);
+      expect(adminReleaseRes.body.certificate.status).toBe('VALID');
 
       const verificationRes = await request(app).get(
-        `/api/certificates/verify/${res.body.certificate.certificateNumber}`
+        `/api/certificates/verify/${pendingCertificate.certificateNumber}`
       );
       expect(verificationRes.status).toBe(200);
       expect(verificationRes.body.found).toBe(true);
       expect(verificationRes.body.tampered).toBe(false);
-      expect(verificationRes.body.certificate.signatories).toEqual(
-        res.body.certificate.signatories
-      );
+      expect(verificationRes.body.certificate.signatories.president.name).toBe('Test Union Official');
+      expect(verificationRes.body.certificate.signatories.studentDean.name).toBe('Test Services Official');
 
       const savedCertificate = await Certificate.findOne({
-        certificateNumber: res.body.certificate.certificateNumber,
+        certificateNumber: pendingCertificate.certificateNumber,
       }).select('+signatoriesHash');
       savedCertificate.signatories.president.signatureUrl = '/test-assets/changed-signature.png';
       expect(savedCertificate.verifyIntegrity()).toBe(false);
@@ -547,7 +574,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(ownCertificatesRes.status).toBe(200);
       expect(
         ownCertificatesRes.body.certificates.some(
-          (certificate) => certificate.certificateNumber === res.body.certificate.certificateNumber
+          (certificate) => certificate.certificateNumber === pendingCertificate.certificateNumber
         )
       ).toBe(true);
 
@@ -579,7 +606,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(await Certificate.countDocuments()).toBe(0);
     });
 
-    it('does not modify official staff priorities during resolution or issuance', async () => {
+    it('issues certificates with President priority 4 and Dean priority 10', async () => {
       await Staff.updateOne(
         { title: 'Student union president', pageGroup: 'student_union' },
         { $set: { priority: 4 } }
@@ -589,7 +616,8 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         { $set: { priority: 10 } }
       );
       const resolution = await resolveCurrentCertificateSignatories();
-      expect(resolution.signatories).toBeNull();
+      expect(resolution.signatories).not.toBeNull();
+      expect(resolution.missing).toEqual([]);
       expect(
         await Staff.findOne({
           title: 'Student union president',
@@ -610,8 +638,11 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(response.status).toBe(409);
+      expect(response.status).toBe(202);
+      expect(response.body.certificate.status).toBe('PENDING');
       expect(
         await Staff.findOne({
           title: 'Student union president',
@@ -655,7 +686,6 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
     });
 
     it('blocks issuance when an authorized signature is not configured', async () => {
-      await configureCertificateSignatoryPriorities({ apply: true });
       await Staff.updateOne(
         { pageGroup: 'student_services', title: 'Dean of Student Affairs' },
         { $unset: { signatureUrl: '' } }
@@ -692,27 +722,30 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         isActive: true,
       });
 
-      await expect(
-        configureCertificateSignatoryPriorities({ apply: true })
-      ).rejects.toThrow(
-        'Multiple active Student Union President records have exact title'
+      const response = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(response.status).toBe(409);
+      expect(response.body.missing).toContain(
+        'Multiple active Student Union President records with exact title "Student Union President" match pageGroup=student_union; deactivate former or duplicate records so exactly one remains.'
       );
-      expect(
-        await Staff.findOne({
-          title: 'Student union president',
-          pageGroup: 'student_union',
-        }).then((record) => record.priority)
-      ).toBe(1);
-      expect(
-        await Staff.findOne({
-          title: 'Dean of Student Affairs',
-          pageGroup: 'student_services',
-        }).then((record) => record.priority)
-      ).toBe(1);
       expect(await Certificate.countDocuments()).toBe(0);
     });
 
-    it('does not reconfigure a position when another active official already claims priority 1', async () => {
+    it('ignores another active staff record that shares priority 1', async () => {
+      await Staff.updateOne(
+        { title: 'Student union president', pageGroup: 'student_union' },
+        { $set: { priority: 4 } }
+      );
+      await Staff.updateOne(
+        { title: 'Dean of Student Affairs', pageGroup: 'student_services' },
+        { $set: { priority: 10 } }
+      );
       await Staff.create({
         name: 'Conflicting Union Fixture',
         title: 'Acting Union Official',
@@ -724,26 +757,34 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         isActive: true,
       });
 
-      await expect(
-        configureCertificateSignatoryPriorities({ apply: true })
-      ).rejects.toThrow('another active record already claims');
+      const resolution = await resolveCurrentCertificateSignatories();
+      expect(resolution.signatories).not.toBeNull();
+      expect(resolution.missing).toEqual([]);
+
+      const response = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
+        });
+      expect(response.status).toBe(202);
+      expect(response.body.certificate.status).toBe('PENDING');
       expect(
         await Staff.findOne({
           title: 'Student union president',
           pageGroup: 'student_union',
         }).then((record) => record.priority)
-      ).toBe(1);
+      ).toBe(4);
       expect(
         await Staff.findOne({
           title: 'Dean of Student Affairs',
           pageGroup: 'student_services',
         }).then((record) => record.priority)
-      ).toBe(1);
-      const resolution = await resolveCurrentCertificateSignatories();
-      expect(resolution.signatories).toBeNull();
-      expect(resolution.missing).toContain(
-        'The student_union, priority=1 position has competing active records; deactivate former or duplicate officials before certificate issuance.'
-      );
+      ).toBe(10);
     });
 
     it('blocks demo username bypass (dbu10175692) and cross-user eligibility IDOR', async () => {
@@ -772,7 +813,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(idorRes.status).toBe(403);
     });
 
-    it('allows Club A president (role=president, isAdmin=false) to issue for Club A but blocks issuing for Club B', async () => {
+    it('allows Club A president to request certificates only for Club A', async () => {
       presidentUser.role = 'president';
       presidentUser.isAdmin = false;
       await presidentUser.save();
@@ -805,8 +846,11 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(ownClubRes.status).toBe(201);
+      expect(ownClubRes.status).toBe(202);
+      expect(ownClubRes.body.certificate.status).toBe('PENDING');
 
       const representativeEligibilityRes = await request(app)
         .get(`/api/clubs/${club._id}/certificate/verify?userId=${presidentUser._id}`)
@@ -822,8 +866,10 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: presidentUser._id,
           clubId: club._id,
           role: 'Club Representative',
+          roleAm: 'የክለብ ተወካይ',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(representativeCertificateRes.status).toBe(201);
+      expect(representativeCertificateRes.status).toBe(202);
 
       const ownClubCertificatesRes = await request(app)
         .get(`/api/certificates/club/${club._id}`)
@@ -831,7 +877,9 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(ownClubCertificatesRes.status).toBe(200);
       expect(
         ownClubCertificatesRes.body.certificates.some(
-          (certificate) => certificate.certificateNumber === ownClubRes.body.certificate.certificateNumber
+          (certificate) =>
+            certificate.studentId === String(studentUser._id) &&
+            certificate.status === 'PENDING'
         )
       ).toBe(true);
 
@@ -856,7 +904,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(otherClubCertificatesRes.status).toBe(403);
     });
 
-    it('allows an assigned club administrator to issue only for their assigned club', async () => {
+    it('allows an assigned club administrator to submit requests only for their assigned club', async () => {
       const clubAdmin = await User.create({
         name: 'Assigned Club Administrator',
         username: 'dbu20000004',
@@ -882,8 +930,11 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(issueRes.status).toBe(201);
+      expect(issueRes.status).toBe(202);
+      expect(issueRes.body.certificate.status).toBe('PENDING');
 
       const otherClub = await Club.create({
         name: 'Different Assigned Club',
@@ -903,7 +954,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(otherClubIssueRes.status).toBe(403);
     });
 
-    it('preserves admin permissions to issue, list, and revoke certificates', async () => {
+    it('requires admin review and release before a certificate can be revoked', async () => {
       const issueRes = await request(app)
         .post('/api/certificates/issue')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -911,9 +962,16 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: otherStudentUser._id,
           clubId: club._id,
           role: 'Club Representative',
+          roleAm: 'የክለብ ተወካይ',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(issueRes.status).toBe(201);
-      const certNumber = issueRes.body.certificate.certificateNumber;
+      expect(issueRes.status).toBe(202);
+      const pendingCertificate = await Certificate.findOne({
+        studentId: String(otherStudentUser._id),
+        role: 'Club Representative',
+        status: 'PENDING',
+      });
+      const certNumber = pendingCertificate.certificateNumber;
       expect(certNumber).toBeDefined();
 
       const listRes = await request(app)
@@ -921,6 +979,24 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         .set('Authorization', `Bearer ${adminToken}`);
       expect(listRes.status).toBe(200);
       expect(listRes.body.certificates.some((c) => c.certificateNumber === certNumber)).toBe(true);
+
+      const pendingRevokeRes = await request(app)
+        .post('/api/certificates/revoke')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ certificateNumber: certNumber, reason: 'Must not revoke an unreleased request' });
+      expect(pendingRevokeRes.status).toBe(404);
+
+      const pendingReactivateRes = await request(app)
+        .post('/api/certificates/reactivate')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ certificateNumber: certNumber });
+      expect(pendingReactivateRes.status).toBe(404);
+
+      const releaseRes = await request(app)
+        .post('/api/certificates/release')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ certificateNumber: certNumber });
+      expect(releaseRes.status).toBe(200);
 
       const revokeRes = await request(app)
         .post('/api/certificates/revoke')
@@ -944,7 +1020,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       ).toBe(true);
     });
 
-    it('preserves council_secretary permissions to issue, list, and revoke certificates', async () => {
+    it('allows council_secretary admins to review, release, and revoke certificates', async () => {
       const hashedPassword = await bcrypt.hash('SecretaryPass123!', 10);
       const secretaryUser = await User.create({
         name: 'Union Council Secretary',
@@ -966,9 +1042,16 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(issueRes.status).toBe(201);
-      const certNumber = issueRes.body.certificate.certificateNumber;
+      expect(issueRes.status).toBe(202);
+      const pendingCertificate = await Certificate.findOne({
+        studentId: String(studentUser._id),
+        role: 'Active Member',
+        status: 'PENDING',
+      });
+      const certNumber = pendingCertificate.certificateNumber;
       expect(certNumber).toBeDefined();
 
       const listRes = await request(app)
@@ -976,6 +1059,12 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         .set('Authorization', `Bearer ${secretaryToken}`);
       expect(listRes.status).toBe(200);
       expect(listRes.body.certificates.some((c) => c.certificateNumber === certNumber)).toBe(true);
+
+      const releaseRes = await request(app)
+        .post('/api/certificates/release')
+        .set('Authorization', `Bearer ${secretaryToken}`)
+        .send({ certificateNumber: certNumber });
+      expect(releaseRes.status).toBe(200);
 
       const revokeRes = await request(app)
         .post('/api/certificates/revoke')
@@ -1044,7 +1133,7 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect((await Club.findById(otherClub._id)).certificateDownloadEnabled).toBe(true);
     });
 
-    it('blocks new issuance while paused but preserves access to already-issued certificates', async () => {
+    it('blocks new requests while paused and preserves already-released certificates', async () => {
       const existingIssue = await request(app)
         .post('/api/certificates/issue')
         .set('Authorization', `Bearer ${presidentToken}`)
@@ -1052,9 +1141,21 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: studentUser._id,
           clubId: club._id,
           role: 'Active Member',
+          roleAm: 'ንቁ አባል',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(existingIssue.status).toBe(201);
-      const certificateNumber = existingIssue.body.certificate.certificateNumber;
+      expect(existingIssue.status).toBe(202);
+      const pendingExisting = await Certificate.findOne({
+        studentId: String(studentUser._id),
+        role: 'Active Member',
+        status: 'PENDING',
+      });
+      const certificateNumber = pendingExisting.certificateNumber;
+      const releaseExisting = await request(app)
+        .post('/api/certificates/release')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ certificateNumber });
+      expect(releaseExisting.status).toBe(200);
 
       const pauseRes = await request(app)
         .post(`/api/clubs/${club._id}/toggle-certificates`)
@@ -1101,8 +1202,10 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           studentId: presidentUser._id,
           clubId: club._id,
           role: 'Club Representative',
+          roleAm: 'የክለብ ተወካይ',
+          clubNameAm: 'የዲቢዩ ቴክኖሎጂ ክለብ',
         });
-      expect(issueWhenActive.status).toBe(201);
+      expect(issueWhenActive.status).toBe(202);
     });
   });
 

@@ -3,6 +3,7 @@ import { Search, Filter, ShieldCheck, XCircle, CheckCircle, RefreshCw, Award, Al
 import { motion } from "framer-motion";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
+import { CertificateTemplate } from "../CertificateTemplate";
 
 export function CertificatesAdmin() {
   const [certs, setCerts] = useState([]);
@@ -16,6 +17,7 @@ export function CertificatesAdmin() {
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revokeReason, setRevokeReason] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState(null);
 
   useEffect(() => {
     fetchCertificates();
@@ -75,6 +77,56 @@ export function CertificatesAdmin() {
     }
   };
 
+  const handleRelease = async (certificate) => {
+    if (!window.confirm(`Release the reviewed certificate for ${certificate.studentName} to the member?`)) return;
+
+    setActionLoading(true);
+    try {
+      await apiService.releaseCertificate(certificate.certificateNumber);
+      toast.success("Certificate released to the member.");
+      setPreviewTarget(null);
+      await fetchCertificates();
+    } catch (err) {
+      toast.error(err.message || "Failed to release certificate");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const previewData = previewTarget
+    ? {
+        isSample: true,
+        issue_date: previewTarget.issueDate || previewTarget.createdAt,
+        recipient_name_en: previewTarget.studentName,
+        recipient_name_am: previewTarget.studentNameAm,
+        club_name_en: previewTarget.clubName,
+        club_name_am: previewTarget.clubNameAm,
+        student_role_en: previewTarget.role,
+        student_role_am: previewTarget.roleAm,
+        start_date_gc: previewTarget.startDateGC,
+        end_date_gc: previewTarget.endDateGC,
+        start_date_ec: previewTarget.startDateEC,
+        end_date_ec: previewTarget.endDateEC,
+        university_logo_url: "https://api.dbu.edu/assets/logo.png",
+        roles: {
+          left_slot: {
+            title_en: previewTarget.signatories?.president?.title,
+            title_am: previewTarget.signatories?.president?.titleAm,
+            current_name_en: previewTarget.signatories?.president?.name,
+            current_name_am: previewTarget.signatories?.president?.nameAm,
+            signature_url: previewTarget.signatories?.president?.signatureUrl,
+          },
+          right_slot: {
+            title_en: previewTarget.signatories?.studentDean?.title,
+            title_am: previewTarget.signatories?.studentDean?.titleAm,
+            current_name_en: previewTarget.signatories?.studentDean?.name,
+            current_name_am: previewTarget.signatories?.studentDean?.nameAm,
+            signature_url: previewTarget.signatories?.studentDean?.signatureUrl,
+          },
+        },
+      }
+    : null;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -85,7 +137,7 @@ export function CertificatesAdmin() {
             Digital Certificate Management Registry
           </h1>
           <p className="text-gray-600 text-sm mt-1">
-            Manage, verify, and revoke officially issued DBU Student Union digital certificates.
+            Review the certificate preview, then release it to the member. Released certificates can be verified or revoked.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -114,6 +166,7 @@ export function CertificatesAdmin() {
             className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-500 focus:border-transparent"
           >
             <option value="">All Statuses</option>
+            <option value="PENDING">PENDING REVIEW</option>
             <option value="VALID">VALID</option>
             <option value="REVOKED">REVOKED</option>
             <option value="CANCELLED">CANCELLED</option>
@@ -139,7 +192,7 @@ export function CertificatesAdmin() {
           <div className="p-12 text-center text-gray-500">
             <Award className="w-12 h-12 text-gray-300 mx-auto mb-3" />
             <p className="font-semibold">No certificates found</p>
-            <p className="text-xs text-gray-400 mt-1">Certificates will appear here automatically when students generate them from eligible clubs.</p>
+            <p className="text-xs text-gray-400 mt-1">Certificate requests will appear here for review before release to members.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -149,7 +202,7 @@ export function CertificatesAdmin() {
                   <th className="p-4">Cert Number & Code</th>
                   <th className="p-4">Student Name</th>
                   <th className="p-4">Club & Role</th>
-                  <th className="p-4">Issue Date</th>
+                  <th className="p-4">Request / Issue Date</th>
                   <th className="p-4">Status</th>
                   <th className="p-4 text-right">Actions</th>
                 </tr>
@@ -170,10 +223,14 @@ export function CertificatesAdmin() {
                       <span className="text-xs text-gray-500">{cert.role}</span>
                     </td>
                     <td className="p-4 text-xs text-gray-600">
-                      {new Date(cert.issueDate).toLocaleDateString()}
+                      {new Date(cert.status === "PENDING" ? cert.createdAt : cert.issueDate).toLocaleDateString()}
                     </td>
                     <td className="p-4">
-                      {cert.status === "VALID" ? (
+                      {cert.status === "PENDING" ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                          <AlertTriangle className="w-3.5 h-3.5" /> NOT RELEASED
+                        </span>
+                      ) : cert.status === "VALID" ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                           <CheckCircle className="w-3.5 h-3.5" /> VALID
                         </span>
@@ -188,16 +245,28 @@ export function CertificatesAdmin() {
                       )}
                     </td>
                     <td className="p-4 text-right space-x-2">
-                      <a
-                        href={`/verify/${cert.certificateNumber}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md text-xs font-semibold transition-colors"
-                        title="View Public Verification Page"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> Verify
-                      </a>
-                      {cert.status === "VALID" ? (
+                      {cert.status === "PENDING" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewTarget(cert)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-md text-xs font-semibold transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Preview
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <a
+                            href={`/verify/${cert.certificateNumber}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md text-xs font-semibold transition-colors"
+                            title="View Public Verification Page"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Verify
+                          </a>
+                          {cert.status === "VALID" ? (
                         <button
                           onClick={() => setRevokeTarget(cert)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-md text-xs font-semibold transition-colors"
@@ -211,6 +280,8 @@ export function CertificatesAdmin() {
                         >
                           <RotateCcw className="w-3.5 h-3.5" /> Reactivate
                         </button>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
@@ -263,6 +334,26 @@ export function CertificatesAdmin() {
             </form>
           </div>
         </div>
+      )}
+      {previewTarget && (
+        <>
+          <CertificateTemplate
+            data={previewData}
+            onDispose={() => setPreviewTarget(null)}
+          />
+          <div className="no-print fixed bottom-4 left-1/2 z-[1001] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-600 bg-slate-900 p-3 text-white shadow-2xl">
+            <span className="hidden text-sm sm:inline">Review the preview before releasing it.</span>
+            <button
+              type="button"
+              disabled={actionLoading}
+              onClick={() => handleRelease(previewTarget)}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <CheckCircle className="h-4 w-4" />
+              {actionLoading ? "Releasing…" : "Release to member"}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );
