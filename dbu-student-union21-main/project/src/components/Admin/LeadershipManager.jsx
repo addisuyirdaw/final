@@ -17,8 +17,8 @@ export const LeadershipManager = () => {
   const [signatoryPositions, setSignatoryPositions] = useState([]);
   const [signatoryForms, setSignatoryForms] = useState({});
   const [signatureFiles, setSignatureFiles] = useState({});
-  const [signatureFileSources, setSignatureFileSources] = useState({});
   const [signaturePadResetKey, setSignaturePadResetKey] = useState(0);
+  const signaturePadRefs = useRef({});
   const [signatoryLoading, setSignatoryLoading] = useState(false);
   const [signatorySaving, setSignatorySaving] = useState({});
   const [signatoryError, setSignatoryError] = useState("");
@@ -144,7 +144,6 @@ export const LeadershipManager = () => {
       });
       setSignatoryForms(forms);
       setSignatureFiles({});
-      setSignatureFileSources({});
       setSignaturePadResetKey((current) => current + 1);
     } catch (err) {
       setSignatoryError(err.message || "Failed to load certificate signatories.");
@@ -175,11 +174,6 @@ export const LeadershipManager = () => {
         delete next[recordId];
         return next;
       });
-      setSignatureFileSources((current) => {
-        const next = { ...current };
-        delete next[recordId];
-        return next;
-      });
       return;
     }
     if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {
@@ -187,22 +181,11 @@ export const LeadershipManager = () => {
       return;
     }
     setSignatureFiles((current) => ({ ...current, [recordId]: file }));
-    setSignatureFileSources((current) => ({ ...current, [recordId]: "upload" }));
+    signaturePadRefs.current[recordId]?.clear();
   };
 
-  const handleSignatureDrawing = (recordId, blob) => {
-    setSignatureFiles((current) => ({ ...current, [recordId]: blob }));
-    setSignatureFileSources((current) => ({ ...current, [recordId]: "drawing" }));
-  };
-
-  const clearSignatureDrawing = (recordId) => {
-    if (signatureFileSources[recordId] !== "drawing") return;
+  const clearSelectedSignatureFile = (recordId) => {
     setSignatureFiles((current) => {
-      const next = { ...current };
-      delete next[recordId];
-      return next;
-    });
-    setSignatureFileSources((current) => {
       const next = { ...current };
       delete next[recordId];
       return next;
@@ -218,12 +201,15 @@ export const LeadershipManager = () => {
       body.append("name", form.name || "");
       body.append("nameAm", form.nameAm || "");
       body.append("titleAm", form.titleAm || "");
-      if (signatureFiles[record._id]) {
-        const isDrawing = signatureFileSources[record._id] === "drawing";
-        const filename = isDrawing
-          ? "drawn-signature.png"
-          : signatureFiles[record._id].name || "signature-image";
-        body.append("signature", signatureFiles[record._id], filename);
+      const drawing = await signaturePadRefs.current[record._id]?.getDrawing();
+      if (drawing) {
+        body.append("signature", drawing, "drawn-signature.png");
+      } else if (signatureFiles[record._id]) {
+        body.append(
+          "signature",
+          signatureFiles[record._id],
+          signatureFiles[record._id].name || "signature-image"
+        );
       }
       const res = await fetch(
         `${API_BASE}/api/staff/admin/certificate-signatories/${record._id}`,
@@ -503,10 +489,13 @@ export const LeadershipManager = () => {
                             </label>
                             <div className="space-y-3">
                               <SignaturePad
+                                ref={(pad) => {
+                                  if (pad) signaturePadRefs.current[record._id] = pad;
+                                  else delete signaturePadRefs.current[record._id];
+                                }}
                                 disabled={Boolean(signatorySaving[record._id])}
                                 resetKey={signaturePadResetKey}
-                                onClear={() => clearSignatureDrawing(record._id)}
-                                onUseDrawing={(blob) => handleSignatureDrawing(record._id, blob)}
+                                onDrawingStart={() => clearSelectedSignatureFile(record._id)}
                               />
                               <label className="block text-sm font-medium text-gray-700">
                                 Or upload an authorized signature image
@@ -519,16 +508,17 @@ export const LeadershipManager = () => {
                               </label>
                               {signatureFiles[record._id] ? (
                                 <p className="mt-2 text-xs text-gray-600">
-                                  {signatureFileSources[record._id] === "drawing"
-                                    ? "Drawn signature selected; it will be stored as a PNG when saved."
-                                    : `Selected upload: ${signatureFiles[record._id].name}`}
+                                  Selected upload: {signatureFiles[record._id].name}
                                 </p>
                               ) : signatureUrl ? (
-                                <img
-                                  src={signatureUrl}
-                                  alt={`${position.label} saved signature`}
-                                  className="mt-2 h-14 max-w-48 object-contain"
-                                />
+                                <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                                  <p className="mb-2 text-xs font-medium text-gray-700">Saved signature image</p>
+                                  <img
+                                    src={signatureUrl}
+                                    alt={`${position.label} saved signature`}
+                                    className="h-16 max-w-56 object-contain"
+                                  />
+                                </div>
                               ) : (
                                 <p className="mt-2 text-xs text-amber-700">No signature image configured.</p>
                               )}
