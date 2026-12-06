@@ -206,10 +206,9 @@ export const Home = () => {
       slideCount: user || authLoading ? 0 : carouselSlides.length,
       isAutoPlaying,
       isHovered,
-      prefersReducedMotion,
       onAdvance: advanceSlide,
     });
-  }, [advanceSlide, authLoading, carouselSlides.length, isAutoPlaying, isHovered, prefersReducedMotion, user]);
+  }, [advanceSlide, authLoading, carouselSlides.length, isAutoPlaying, isHovered, user]);
 
   const nextSlide = useCallback(() => {
     setCurrentSlide((current) => getNextHeroSlideIndex(current, carouselSlides.length));

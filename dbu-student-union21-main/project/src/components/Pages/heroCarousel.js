@@ -10,7 +10,6 @@ export function startHeroCarouselAutoplay({
   slideCount,
   isAutoPlaying,
   isHovered,
-  prefersReducedMotion,
   onAdvance,
   schedule = globalThis.setInterval,
   cancel = globalThis.clearInterval,
@@ -18,7 +17,6 @@ export function startHeroCarouselAutoplay({
   if (
     !isAutoPlaying ||
     isHovered ||
-    prefersReducedMotion ||
     slideCount <= 1 ||
     typeof onAdvance !== "function"
   ) {

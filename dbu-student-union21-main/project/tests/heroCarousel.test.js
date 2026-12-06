@@ -118,19 +118,22 @@ test("hover pauses autoplay and mouse leave starts a fresh interval", () => {
   assert.equal(timers.scheduled[0].interval, HERO_CAROUSEL_INTERVAL_MS);
 });
 
-test("reduced motion, empty slides, and single slides do not schedule autoplay", () => {
+test("reduced motion keeps autoplay while empty and single-slide carousels stay idle", () => {
   const timers = createScheduler();
   const options = {
     isAutoPlaying: true,
     isHovered: false,
-    prefersReducedMotion: false,
     onAdvance: () => {},
     ...timers,
   };
+
   startHeroCarouselAutoplay({ ...options, slideCount: 2, prefersReducedMotion: true });
+  assert.equal(timers.scheduled.length, 1);
+  assert.equal(timers.scheduled[0].interval, HERO_CAROUSEL_INTERVAL_MS);
+
   startHeroCarouselAutoplay({ ...options, slideCount: 0 });
   startHeroCarouselAutoplay({ ...options, slideCount: 1 });
-  assert.equal(timers.scheduled.length, 0);
+  assert.equal(timers.scheduled.length, 1);
   assert.equal(getNextHeroSlideIndex(0, 0), 0);
   assert.equal(getPreviousHeroSlideIndex(0, 0), 0);
 });
