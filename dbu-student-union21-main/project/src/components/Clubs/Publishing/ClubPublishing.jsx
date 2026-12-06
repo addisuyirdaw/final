@@ -405,7 +405,7 @@ export const ClubPublishing = ({ clubId }) => {
         <div>
           <h2 className="text-xl font-bold text-[#0B2240]">Club Publishing Studio</h2>
           <p className="text-sm text-slate-600">
-            Create announcements, news, and events for your club profile, or submit highlights for university homepage featuring.
+            Publish club posts with promotional images, then request university review to feature them on the homepage. Club posts cannot be published directly to the official hero carousel.
           </p>
         </div>
         <button

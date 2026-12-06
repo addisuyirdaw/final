@@ -1642,7 +1642,7 @@ const FALLBACK_DBU_CLUBS = [
     "status": "active",
     "meetingSchedule": "Weekly",
     "officeLocation": "Student Center",
-    "contactEmail": "dbufesaclub@gmail.com",
+    "contactEmail": "",
     "contactPhone": "",
     "members": [
       {
@@ -1798,7 +1798,7 @@ const FALLBACK_DBU_CLUBS = [
     "status": "active",
     "meetingSchedule": "Weekly on Fridays at 4:00 PM",
     "officeLocation": "Student Center",
-    "contactEmail": "debatesociety@dbu.edu.et",
+    "contactEmail": "",
     "contactPhone": "",
     "members": [
       {
@@ -1938,8 +1938,8 @@ const FALLBACK_DBU_CLUBS = [
     "status": "active",
     "meetingSchedule": "To be announced",
     "officeLocation": "Student Center",
-    "contactEmail": "leulmehari164@gmail.com",
-    "contactPhone": "0923224688",
+    "contactEmail": "",
+    "contactPhone": "",
     "members": [
       {
         "user": "null",

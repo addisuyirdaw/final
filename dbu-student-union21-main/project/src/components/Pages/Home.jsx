@@ -113,6 +113,7 @@ export const Home = () => {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const touchStartXRef = useRef(null);
 
   // Content State
@@ -167,14 +168,26 @@ export const Home = () => {
     fetchCarousel();
   }, [fetchCarousel]);
 
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setPrefersReducedMotion(mediaQuery.matches);
+    updatePreference();
+    if (mediaQuery.addEventListener) {
+      mediaQuery.addEventListener("change", updatePreference);
+      return () => mediaQuery.removeEventListener("change", updatePreference);
+    }
+    mediaQuery.addListener(updatePreference);
+    return () => mediaQuery.removeListener(updatePreference);
+  }, []);
+
   // Automatic carousel advancing on load, paused on hover
   useEffect(() => {
-    if (!isAutoPlaying || isHovered || carouselSlides.length <= 1) return;
+    if (!isAutoPlaying || isHovered || prefersReducedMotion || carouselSlides.length <= 1) return;
     const timer = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
     }, 3800);
     return () => clearInterval(timer);
-  }, [isAutoPlaying, isHovered, carouselSlides.length]);
+  }, [isAutoPlaying, isHovered, prefersReducedMotion, carouselSlides.length]);
 
   const nextSlide = useCallback(() => {
     setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
@@ -380,7 +393,7 @@ export const Home = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* 1. INSTITUTIONAL HERO CAROUSEL */}
       <section
-        className="relative w-full h-[380px] sm:h-[450px] lg:h-[520px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
+        className="relative w-full min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         onTouchStart={handleTouchStart}
@@ -393,7 +406,9 @@ export const Home = () => {
           return (
             <div
               key={slide.id || idx}
-              className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+              className={`absolute inset-0 transition-opacity ease-in-out ${
+                prefersReducedMotion ? "duration-0" : "duration-700"
+              } ${
                 isCurrent ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
               }`}
             >
@@ -408,25 +423,26 @@ export const Home = () => {
                 }}
               />
               {/* Institutional Navy Overlay for crisp text readability */}
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0B2240]/92 via-[#0B2240]/72 to-[#0B2240]/30" />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2240]/80 via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-[#06172B]/25" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0B2240]/95 via-[#0B2240]/78 to-[#0B2240]/35" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2240]/85 via-transparent to-transparent" />
             </div>
           );
         })}
 
         {/* Hero Foreground Content */}
-        <div className="relative z-20 h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center">
-          <div className="max-w-2xl text-white py-6">
+        <div className="relative z-20 w-full max-w-7xl mx-auto min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] px-4 sm:px-6 lg:px-8 pt-8 pb-24 sm:pt-10 sm:pb-24 flex items-center">
+          <div className="w-full max-w-3xl text-white py-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-[#0B2240]/80 border border-[#C8922B]/80 text-[#E3B34C] text-xs font-semibold uppercase tracking-wider mb-4">
               <span>{activeHero.tag || "Debre Berhan University"}</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white mb-3">
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white mb-3 break-words">
               {activeHero.title || "Debre Berhan University Student Union"}
             </h1>
 
             {activeHero.description && (
-              <p className="text-sm sm:text-base lg:text-lg text-slate-200 leading-relaxed max-w-xl mb-6 line-clamp-3">
+              <p className="text-sm sm:text-base lg:text-lg text-slate-100 leading-relaxed max-w-2xl mb-6 break-words">
                 {activeHero.description}
               </p>
             )}

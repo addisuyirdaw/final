@@ -38,6 +38,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { apiService, API_ORIGIN } from "../../services/api";
 import { useFeatureVisibility } from "../../contexts/FeatureVisibilityContext";
 import { StudentDashboard } from "./StudentDashboard";
+import { canManageCarousel } from "../Auth/AdminRoute";
 import toast from "react-hot-toast";
 import "../../app.css";
 
@@ -835,6 +836,7 @@ export function Dashboard() {
 	}
 
 	const userIdentifier = (user?.studentId || user?.username || '').toLowerCase().trim();
+	const showCarouselManagerLink = canManageCarousel(user);
 	const showPresidentPortalLink = Boolean(
 		user &&
 		(['dbu10101020', 'dbu10101030'].includes(userIdentifier) ||
@@ -906,6 +908,24 @@ export function Dashboard() {
 						className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-slate-900 text-white hover:bg-slate-800 shrink-0 transition-colors"
 					>
 						<span>Open President Page</span>
+						<ChevronRight className="w-4 h-4" />
+					</Link>
+				</div>
+			)}
+
+			{showCarouselManagerLink && (
+				<div className="bg-white border border-indigo-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+					<div>
+						<h2 className="text-base font-bold text-slate-900">Homepage Carousel</h2>
+						<p className="text-sm text-slate-600 mt-0.5">
+							Manage official homepage slides. Club promotions are submitted separately for university review.
+						</p>
+					</div>
+					<Link
+						to="/admin/carousel"
+						className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-indigo-700 text-white hover:bg-indigo-800 shrink-0 transition-colors"
+					>
+						<span>Manage Homepage Slides</span>
 						<ChevronRight className="w-4 h-4" />
 					</Link>
 				</div>

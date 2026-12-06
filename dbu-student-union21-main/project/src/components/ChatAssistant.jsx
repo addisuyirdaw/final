@@ -87,13 +87,6 @@ const ChatAssistant = () => {
               <p className="text-blue-100 text-xs">Ask about clubs, events and services.</p>
             </div>
             <div className="flex items-center space-x-2">
-              <button 
-                onClick={() => window.open('mailto:support@dbu.edu.et?subject=Bug Report - AI Assistant', '_blank')}
-                className="text-xs bg-red-500 hover:bg-red-600 px-2 py-1 rounded shadow-sm transition-colors"
-                title="Report Bug"
-              >
-                Report Bug
-              </button>
               <button onClick={toggleChat} aria-label="Close chat" className="text-blue-100 hover:text-white transition-colors p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path>

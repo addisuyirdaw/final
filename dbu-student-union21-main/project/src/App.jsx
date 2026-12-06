@@ -5,7 +5,7 @@ import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
 import { Layout } from "./components/Layout/Layout";
 import { ProtectedRoute } from "./components/Auth/ProtectedRoute";
-import { AdminRoute } from "./components/Auth/AdminRoute";
+import { AdminRoute, CarouselAdminRoute } from "./components/Auth/AdminRoute";
 import { FinancialRoute } from "./components/Auth/FinancialRoute";
 import { IS_MAINTENANCE_MODE } from "./config/maintenance";
 import { PresidentRoute } from "./components/Auth/PresidentRoute";
@@ -311,9 +311,9 @@ function AppContent() {
             path="/admin/carousel"
             element={
               <ProtectedRoute>
-                <AdminRoute>
+                <CarouselAdminRoute>
                   <CarouselAdmin />
-                </AdminRoute>
+                </CarouselAdminRoute>
               </ProtectedRoute>
             }
           />

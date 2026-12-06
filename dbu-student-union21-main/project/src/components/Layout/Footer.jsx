@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Link } from "react-router-dom";
-import { MapPin, Mail, Phone, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import "../../app.css";
 
 export function Footer({ compact = false }) {
@@ -99,22 +99,10 @@ export function Footer({ compact = false }) {
 						</ul>
 					</div>
 
-					{/* Contact form */}
+					{/* Contact */}
 					<div>
-						<h4 className="text-sm uppercase tracking-wider font-bold text-[#E3B34C] mb-4">Contact Us</h4>
-						<ul className="space-y-3 text-slate-300 text-sm">
-							<li className="flex items-start space-x-2.5">
-								<MapPin className="w-4 h-4 text-[#E3B34C] shrink-0 mt-0.5" />
-								<span>DBU Campus, Student Affairs Office</span>
-							</li>
-							<li className="flex items-center space-x-2.5">
-								<Mail className="w-4 h-4 text-[#E3B34C] shrink-0" />
-								<span>studentaffairs@dbu.edu.et</span>
-							</li>
-							<li className="flex items-center space-x-2.5">
-								<Phone className="w-4 h-4 text-[#E3B34C] shrink-0" />
-								<span>+251940414243</span>
-							</li>
+						<h4 className="text-sm uppercase tracking-wider font-bold text-[#E3B34C] mb-4">Contact</h4>
+						<ul className="text-slate-300 text-sm">
 							<li>
 								<Link to="/contact" className="text-slate-300 hover:text-[#E3B34C] transition-colors">
 									Send a message

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { ShieldAlert, LogOut, Mail, Phone } from 'lucide-react';
+import { ShieldAlert, LogOut } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 
 const RestrictedAccess = () => {
@@ -37,17 +37,6 @@ const RestrictedAccess = () => {
             This restriction was applied by the <span className="font-bold text-gray-900">DBU Student Union Coordinator</span>. 
             Please contact the office to resolve this matter.
           </p>
-
-          <div className="space-y-4 mb-8">
-            <div className="flex items-center justify-center gap-3 text-sm text-gray-500 bg-gray-50 p-3 rounded-xl">
-              <Mail size={18} className="text-red-500" />
-              <span>studentunion@dbu.edu.et</span>
-            </div>
-            <div className="flex items-center justify-center gap-3 text-sm text-gray-500 bg-gray-50 p-3 rounded-xl">
-              <Phone size={18} className="text-red-500" />
-              <span>+251 911 223344</span>
-            </div>
-          </div>
 
           <button
             onClick={logout}

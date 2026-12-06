@@ -493,8 +493,8 @@ export function AdminDashboard() {
       action: () => navigate('/admin/users')
     },
     {
-      title: 'Carousel Manager',
-      description: 'Manage homepage carousel images',
+      title: 'Homepage Carousel',
+      description: 'Create, preview, publish, and remove official homepage slides',
       icon: ImageIcon,
       color: 'bg-indigo-500',
       action: () => navigate('/admin/carousel')
