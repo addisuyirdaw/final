@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   ExternalLink,
   RefreshCw,
+  FileText,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { apiService } from "../../services/api";
@@ -30,6 +31,7 @@ import {
   isAuthorizedClubManager,
 } from "../../utils/clubHelpers";
 import { MembershipApplicationSection } from "./MembershipApplicationSection";
+import { PublishedPostsSection } from "./Publishing/PublishedPostsSection";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -376,6 +378,15 @@ export function ClubProfilePage() {
                     )}
                   </div>
                 )}
+
+                {/* Recent Published Posts Section */}
+                <div className="border-t border-slate-200 pt-5 space-y-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <FileText className="w-4 h-4 text-sky-600" />
+                    <span>Recent Club Posts</span>
+                  </div>
+                  <PublishedPostsSection clubId={clubId} />
+                </div>
               </div>
 
               {/* Structured Info Card */}

@@ -13,6 +13,12 @@ const postSchema = new mongoose.Schema({
     trim: true,
     maxlength: [5000, 'Content cannot be more than 5000 characters']
   },
+  description: {
+    type: String,
+    trim: true,
+    maxlength: [400, 'Description cannot be more than 400 characters'],
+    default: ''
+  },
   type: {
     type: String,
     required: [true, 'Please specify post type'],
@@ -23,6 +29,11 @@ const postSchema = new mongoose.Schema({
     type: String,
     enum: ['General', 'Campus', 'Academic', 'Sports', 'Research', 'Cultural', 'Club Related', 'Housing', 'Guidance'],
     default: 'General'
+  },
+  club_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Club',
+    default: null
   },
   author: {
     type: mongoose.Schema.Types.ObjectId,
@@ -37,6 +48,13 @@ const postSchema = new mongoose.Schema({
   image: {
     type: String,
     default: null
+  },
+  imageData: {
+    type: String,
+    select: false
+  },
+  imageMimeType: {
+    type: String
   },
   images: [{
     url: String,
@@ -118,6 +136,28 @@ const postSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  moderationStatus: {
+    type: String,
+    enum: ['none', 'pending', 'approved', 'rejected'],
+    default: 'none'
+  },
+  isFeaturedOnHome: {
+    type: Boolean,
+    default: false
+  },
+  featuredAt: Date,
+  moderatedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+  moderatedAt: Date,
+  moderationNote: {
+    type: String,
+    trim: true,
+    maxlength: [400, 'Moderation note cannot exceed 400 characters'],
+    default: ''
+  },
   publishedAt: Date,
   scheduledFor: Date
 }, {
@@ -128,9 +168,12 @@ const postSchema = new mongoose.Schema({
 postSchema.index({ type: 1 });
 postSchema.index({ category: 1 });
 postSchema.index({ author: 1 });
+postSchema.index({ club_id: 1 });
 postSchema.index({ date: -1 });
 postSchema.index({ status: 1 });
 postSchema.index({ important: 1 });
+postSchema.index({ moderationStatus: 1 });
+postSchema.index({ isFeaturedOnHome: 1 });
 
 // Virtual for like count
 postSchema.virtual('likeCount').get(function () {

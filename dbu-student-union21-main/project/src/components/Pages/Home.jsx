@@ -1,978 +1,1121 @@
 /** @format */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Vote, Users, MessageSquare, Building, ArrowRight, ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
+import {
+  Vote,
+  Users,
+  MessageSquare,
+  Building,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  Calendar,
+  MapPin,
+  FileText,
+  Landmark,
+  ShieldCheck,
+  GraduationCap,
+  Home as HomeIcon,
+  Megaphone,
+  Award,
+  X,
+} from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
-import { motion } from "framer-motion";
-import { apiService, API_ORIGIN as CAROUSEL_API_BASE } from "../../services/api";
+import { apiService, resolveAssetUrl } from "../../services/api";
 import "../../app.css";
 
-const getProfessionalAuthor = (role) => {
-	switch (role) {
-		case "system_admin":
-			return "IT Systems Operations";
-		case "president":
-		case "president_admin":
-			return "Office of the President";
-		case "club_admin":
-		case "clubs_coordinator":
-			return "Clubs Coordination Office";
-		default:
-			return "University Administration";
-	}
-};
-
-// Strip technical system account names from public display
-const TECHNICAL_NAME_PATTERN = /^(system\s*admin|club\s*admin|president\s*admin|admin|moderator|superuser|super\s*admin|clubs\s*coordinator|academic\s*affairs|council\s*president|council\s*secretary)$/i;
+const TECHNICAL_NAME_PATTERN =
+  /^(system\s*admin|club\s*admin|president\s*admin|admin|moderator|superuser|super\s*admin|clubs\s*coordinator|academic\s*affairs|council\s*president|council\s*secretary)$/i;
 
 const sanitizeAuthorName = (name) => {
-	if (!name) return 'University Leadership';
-	if (TECHNICAL_NAME_PATTERN.test(name.trim())) return 'University Leadership';
-	return name;
+  if (!name) return "University Leadership";
+  if (TECHNICAL_NAME_PATTERN.test(String(name).trim())) return "University Leadership";
+  return name;
 };
 
-export const Home = () => {
-	const { user } = useAuth();
-	const navigate = useNavigate();
-
-	// Redirect admin users directly to dashboard via effect — carousel is for public guests only
-	useEffect(() => {
-		if (user && (user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true)) {
-			navigate('/dashboard', { replace: true });
-		}
-	}, [user, navigate]);
-
-	const scrollToSection = (id) => {
-		const el = document.getElementById(id);
-		if (el) {
-			el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-		}
-	};
-	const [announcements, setAnnouncements] = useState([]);
-	const [directives, setDirectives] = useState([]);
-	const [isLoadingStats, setIsLoadingStats] = useState(true);
-	const [stats, setStats] = useState({
-		activeStudents: "0",
-		clubs: "0",
-		serviceBranches: "0",
-		satisfactionRate: "0%"
-	});
-	const [showElectionModal, setShowElectionModal] = useState(false);
-	const [showClubModal, setShowClubModal] = useState(false);
-	const [showConcernsModal, setShowConcernsModal] = useState(false);
-	const [showServicesModal, setShowServicesModal] = useState(false);
-	const [leadershipProfiles, setLeadershipProfiles] = useState([]);
-	const [leadershipLoading, setLeadershipLoading] = useState(true);
-	const [showDeanMore, setShowDeanMore] = useState(false);
-	const [showSintayewMore, setShowSintayewMore] = useState(false);
-	const [selectedProfile, setSelectedProfile] = useState(null);
-
-	// Static fallback leader profiles
-	const leaderProfiles = {
-		gizew: {
-			name: "Giziew Fetene",
-			title: "Dean of Student Affairs",
-			image: "/image.png/gizeww.jpg",
-			fallback: "https://ui-avatars.com/api/?name=Giziew+Fetene&background=EBF5FF&color=1E3A8A&size=400",
-			bio: [
-				{ label: "Background", text: "DBU graduate and long-serving student affairs leader with a strong focus on student wellbeing, inclusion, and campus service quality." },
-				{ label: "Function", text: "Oversees student welfare, guidance coordination, club development, complaint response systems, and branch-level service performance across the university." },
-				{ label: "Office Responsibility", text: "Ensures services are fair, timely, and student-centered; coordinates with departments to resolve urgent student issues and improve policy implementation." },
-				{ label: "If a student needs help", text: "Students can report concerns through Student Affairs channels for academic support, personal guidance referrals, accommodation issues, and service follow-up." },
-			]
-		},
-		sintayehu: {
-			name: "Asst. Prof. Sintayehu Ambachew Worku",
-			title: "Assistant Professor in Educational Psychology",
-			image: "/image.png/pr sintayew.jpg",
-			fallback: "https://ui-avatars.com/api/?name=Sintayehu+Ambachew&background=EBF5FF&color=1E3A8A&size=400",
-			bio: [
-				{ label: "Background", text: "Senior guidance professional focused on student mental wellness and personal development support." },
-				{ label: "Location", text: "Psychology & Guidance Office, 3rd Floor Bureau." },
-				{ label: "Function", text: "Provides counseling, crisis intervention, and student advisory services." },
-				{ label: "Key Support Areas", text: "Stress management, academic pressure, conflict mediation, and personal guidance referrals." },
-				{ label: "How students can get help", text: "Visit the office directly or request support through Student Affairs for confidential follow-up." },
-			]
-		},
-		kalkidan: {
-			name: "Mrs. Kalkidan Desta",
-			title: "Vice Dean for Character and Ethics Development",
-			image: "/image.png/kalkidan.jpg",
-			fallback: "https://ui-avatars.com/api/?name=Kalkidan+Desta&background=EBF5FF&color=1E3A8A&size=400",
-			bio: [
-				{ label: "Role", text: "Vice Dean overseeing character development, ethics programs, and student values across campus life." },
-				{ label: "Function", text: "Administrative and operational support for the Guidance department." },
-			]
-		}
-	};
-
 const DEFAULT_CAROUSEL_SLIDES = [
-	{
-		id: "default-slide-1",
-		image: "/images/main_campus_entrance.png",
-		caption: "Welcome to Debre Berhan University Student Union Portal",
-		isDynamic: false,
-	},
-	{
-		id: "default-slide-2",
-		image: "/image.png/building..jpg",
-		caption: "Unity, Diversity, and Excellence across Campus Life",
-		isDynamic: false,
-	},
-	{
-		id: "default-slide-3",
-		image: "/image.png/5976613440006589280.jpg",
-		caption: "Empowering Student Leaders & Academic Growth",
-		isDynamic: false,
-	},
+  {
+    id: "default-slide-1",
+    imageUrl: "/images/main_campus_entrance.png",
+    tag: "Debre Berhan University",
+    title: "Debre Berhan University Student Union",
+    description:
+      "Official gateway for student governance, registered campus clubs, university directives, and essential student services.",
+    ctaText: "Explore Student Clubs",
+    ctaUrl: "/clubs",
+  },
+  {
+    id: "default-slide-2",
+    imageUrl: "/image.png/building..jpg",
+    tag: "Student Governance",
+    title: "Transparent Representation & Campus Engagement",
+    description:
+      "Participate in union elections, review official university directives, and connect directly with student leadership across all campuses.",
+    ctaText: "View Official Updates",
+    ctaUrl: "/latest",
+  },
+  {
+    id: "default-slide-3",
+    imageUrl: "/image.png/5976613440006589280.jpg",
+    tag: "Campus Life",
+    title: "Empowering Student Organizations & Community Impact",
+    description:
+      "Discover upcoming academic seminars, volunteer initiatives, innovation hubs, and student-led events across DBU.",
+    ctaText: "Browse Upcoming Events",
+    ctaUrl: "/events",
+  },
 ];
 
-	// Carousel State
-	const [currentSlide, setCurrentSlide] = useState(0);
-	const [carouselSlides, setCarouselSlides] = useState(DEFAULT_CAROUSEL_SLIDES);
-	const [carouselLoading, setCarouselLoading] = useState(true);
-	const [loadedImages, setLoadedImages] = useState({});
+const FALLBACK_LEADERS = [
+  {
+    _id: "gizew",
+    name: "Giziew Fetene",
+    role: "Dean of Student Affairs",
+    imageUrl: "/image.png/gizeww.jpg",
+    fallback: "https://ui-avatars.com/api/?name=Giziew+Fetene&background=0B2240&color=FFFFFF&size=400",
+    bio: "Oversees student welfare, guidance coordination, club development, complaint response systems, and branch-level service performance across Debre Berhan University.",
+  },
+  {
+    _id: "sintayehu",
+    name: "Asst. Prof. Sintayehu Ambachew Worku",
+    role: "Assistant Professor in Educational Psychology",
+    imageUrl: "/image.png/pr sintayew.jpg",
+    fallback: "https://ui-avatars.com/api/?name=Sintayehu+Ambachew&background=0B2240&color=FFFFFF&size=400",
+    bio: "Senior guidance professional leading counseling, crisis intervention, stress management, and confidential student advisory support at the Psychology & Guidance Office.",
+  },
+  {
+    _id: "kalkidan",
+    name: "Mrs. Kalkidan Desta",
+    role: "Vice Dean for Character and Ethics Development",
+    imageUrl: "/image.png/kalkidan.jpg",
+    fallback: "https://ui-avatars.com/api/?name=Kalkidan+Desta&background=0B2240&color=FFFFFF&size=400",
+    bio: "Leads character development, ethics programming, and student affairs coordination across university campuses.",
+  },
+];
 
-	const fetchCarousel = useCallback(async () => {
-		try {
-			setCarouselLoading(true);
-			const posts = await apiService.getPosts({ type: 'Directive' });
-			const directivesArray = Array.isArray(posts) ? posts : (posts?.posts || posts?.data || []);
-			
-			if (directivesArray && directivesArray.length > 0) {
-				const mappedSlides = directivesArray.map((d, i) => {
-					let imageUrl = d.image || '';
-					if (imageUrl) {
-						if (!imageUrl.startsWith('http') && !imageUrl.startsWith('https')) {
-							const normalizedPath = imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`;
-							imageUrl = `${CAROUSEL_API_BASE}${normalizedPath}`;
-						}
-					} else {
-						imageUrl = "/image.png/building..jpg";
-					}
-					return {
-						id: d._id || `slide-${i}`,
-						dbId: d._id,
-						image: imageUrl,
-						caption: d.title || '',
-						isDynamic: true
-					};
-				});
-				setCarouselSlides(mappedSlides);
-			} else {
-				setCarouselSlides(DEFAULT_CAROUSEL_SLIDES);
-			}
-		} catch (err) {
-			console.error('Error fetching carousel directives:', err);
-			setCarouselSlides(DEFAULT_CAROUSEL_SLIDES);
-		} finally {
-			setCarouselLoading(false);
-		}
-	}, []);
+export const Home = () => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
 
-	// Fetch dynamic carousel slides from API
-	useEffect(() => {
-		window.__refreshCarousel = fetchCarousel;
+  // Redirect admin users directly to dashboard — public landing showcase is for guests & students
+  useEffect(() => {
+    if (user && (user.role === "admin" || user.role === "system_admin" || user.isAdmin === true)) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [user, navigate]);
 
-		const fetchLeadership = async () => {
-			try {
-				const API_BASE = CAROUSEL_API_BASE;
-				const res = await fetch(`${API_BASE}/api/leadership/all`);
-				const data = await res.json();
-				if (data.success && data.profiles) {
-					setLeadershipProfiles(data.profiles);
-				}
-			} catch {
-				// Network error
-			} finally {
-				setLeadershipLoading(false);
-			}
-		};
+  // Hero Carousel State
+  const [carouselSlides, setCarouselSlides] = useState(DEFAULT_CAROUSEL_SLIDES);
+  const [carouselLoading, setCarouselLoading] = useState(true);
+  const [currentSlide, setCurrentSlide] = useState(0);
+  const [isAutoPlaying, setIsAutoPlaying] = useState(true);
+  const [isHovered, setIsHovered] = useState(false);
+  const touchStartXRef = useRef(null);
 
-		fetchCarousel();
-		fetchLeadership();
-	}, [fetchCarousel]);
+  // Content State
+  const [directives, setDirectives] = useState([]);
+  const [selectedDirective, setSelectedDirective] = useState(null);
+  const [announcements, setAnnouncements] = useState([]);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
+  const [featuredClubs, setFeaturedClubs] = useState([]);
+  const [upcomingEvents, setUpcomingEvents] = useState([]);
+  const [leadershipProfiles, setLeadershipProfiles] = useState([]);
+  const [leadershipLoading, setLeadershipLoading] = useState(true);
+  const [selectedProfile, setSelectedProfile] = useState(null);
+  const [activeFeatureModal, setActiveFeatureModal] = useState(null);
 
+  const [isLoadingStats, setIsLoadingStats] = useState(true);
+  const [stats, setStats] = useState({
+    activeStudents: "0",
+    clubs: "0",
+    serviceBranches: "0",
+    satisfactionRate: "95%",
+  });
 
-	useEffect(() => {
-		if (carouselSlides.length === 0) return;
-		const timer = setInterval(() => {
-			setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
-		}, 5000);
-		return () => clearInterval(timer);
-	}, [carouselSlides.length]);
+  // Load Hero Carousel from /api/carousel/get
+  const fetchCarousel = useCallback(async () => {
+    try {
+      setCarouselLoading(true);
+      const res = await apiService.getCarouselSlides();
+      const dynamicSlides = Array.isArray(res?.slides)
+        ? res.slides.map((s) => ({
+            id: s._id,
+            imageUrl: resolveAssetUrl(s.imageUrl),
+            title: s.title || s.caption || "Debre Berhan University Student Union",
+            description:
+              s.description ||
+              (s.title && s.caption ? s.caption : "Serving students across all campuses of Debre Berhan University."),
+            tag: s.tag || "Official Highlight",
+            ctaText: s.ctaText || "",
+            ctaUrl: s.ctaUrl || "",
+          }))
+        : [];
+      setCarouselSlides(dynamicSlides.length > 0 ? dynamicSlides : DEFAULT_CAROUSEL_SLIDES);
+      setCurrentSlide(0);
+    } catch (err) {
+      console.error("Failed to fetch homepage carousel:", err);
+      setCarouselSlides(DEFAULT_CAROUSEL_SLIDES);
+    } finally {
+      setCarouselLoading(false);
+    }
+  }, []);
 
-	const nextSlide = () => setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
-	const prevSlide = () => setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
+  useEffect(() => {
+    fetchCarousel();
+  }, [fetchCarousel]);
 
-	// Admin: delete a dynamic carousel slide from the homepage
-	const deleteCarouselSlide = useCallback(async (dbId) => {
-		if (!window.confirm('Remove this slide/directive from the carousel?')) return;
-		try {
-			await apiService.deleteDirective(dbId);
-			setCarouselSlides(prev => prev.filter(s => s.dbId !== dbId));
-			setCurrentSlide(0);
-			if (typeof loadData === 'function') {
-				loadData();
-			}
-		} catch (err) {
-			console.error('Failed to delete directive slide:', err);
-		}
-	}, []);
+  // Automatic carousel advancing on load, paused on hover
+  useEffect(() => {
+    if (!isAutoPlaying || isHovered || carouselSlides.length <= 1) return;
+    const timer = setInterval(() => {
+      setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
+    }, 3800);
+    return () => clearInterval(timer);
+  }, [isAutoPlaying, isHovered, carouselSlides.length]);
 
-	useEffect(() => {
-		loadData();
-	}, []);
+  const nextSlide = useCallback(() => {
+    setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
+  }, [carouselSlides.length]);
 
-	const loadData = async () => {
-		try {
-			setIsLoadingStats(true);
-			// Fetch announcements
-			const posts = await apiService.getPosts({ limit: 3, type: 'Announcement' });
-			setAnnouncements(posts.map(post => ({
-				id: post._id,
-				title: post.title,
-				date: post.date,
-				urgent: post.important
-			})));
+  const prevSlide = useCallback(() => {
+    setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
+  }, [carouselSlides.length]);
 
-			// Fetch directives
-			try {
-				const directivePosts = await apiService.getPosts({ limit: 4, type: 'Directive' });
-				const directivesArray = Array.isArray(directivePosts) ? directivePosts : (directivePosts?.posts || directivePosts?.data || []);
-				setDirectives(directivesArray);
-			} catch (dirError) {
-				console.error('Error loading directives:', dirError);
-			}
+  const handleTouchStart = (e) => {
+    touchStartXRef.current = e.touches?.[0]?.clientX ?? null;
+  };
 
-			// Fetch dynamic stats
-			try {
-				const [userStats, clubStats, branchData, complaintStats] = await Promise.all([
-					apiService.getUserPublicStats(),
-					apiService.getClubPublicStats(),
-					apiService.getBranches(),
-					apiService.getComplaintPublicStats().catch(() => ({ total: 0, resolved: 0 }))
-				]);
+  const handleTouchEnd = (e) => {
+    if (touchStartXRef.current === null) return;
+    const endX = e.changedTouches?.[0]?.clientX;
+    if (typeof endX === "number") {
+      const delta = touchStartXRef.current - endX;
+      if (Math.abs(delta) > 45) {
+        if (delta > 0) nextSlide();
+        else prevSlide();
+      }
+    }
+    touchStartXRef.current = null;
+  };
 
-				// Calculate satisfaction rate (simple demo logic: resolved / total)
-				let satisfaction = 95; // Default fallback
-				if (complaintStats && complaintStats.total > 0) {
-					satisfaction = Math.round((complaintStats.resolved || 0) / complaintStats.total * 100);
-					if (satisfaction === 0) satisfaction = 100; // If no complaints yet, it's 100% technically
-				}
+  // Load Directives, Posts, Clubs, Upcoming Events, Leadership, Stats
+  useEffect(() => {
+    const loadHomeContent = async () => {
+      setIsLoadingStats(true);
+      try {
+        const [directivesRes, postsRes, clubsRes, eventsRes] = await Promise.all([
+          apiService.getPosts({ limit: 4, type: "Directive" }).catch(() => []),
+          apiService.getPosts({ limit: 8 }).catch(() => []),
+          apiService.getClubs({ limit: 4, status: "active" }).catch(() => ({ clubs: [] })),
+          apiService.getUpcomingEvents().catch(() => ({ events: [] })),
+        ]);
 
-				setStats({
-					activeStudents: userStats?.total?.toLocaleString() || "0",
-					clubs: clubStats?.total?.toString() || "0",
-					serviceBranches: branchData?.count?.toString() || "0",
-					satisfactionRate: `${satisfaction}%`
-				});
-			} catch (statError) {
-				console.error('Error loading stats:', statError);
-				// Keep defaults or set to fallback values
-			}
-		} catch (error) {
-			console.error('Error loading general data:', error);
-		} finally {
-			setIsLoadingStats(false);
-		}
-	};
+        const directivesList = Array.isArray(directivesRes)
+          ? directivesRes
+          : directivesRes?.posts || directivesRes?.data || [];
+        setDirectives(directivesList.slice(0, 4));
 
-	const features = [
-		{
-			icon: Vote,
-			title: "Democratic Elections",
-			description: "Participate in secure, transparent student elections",
-			link: "/elections",
-			onLearnMore: () => setShowElectionModal(true),
-			longDescription: "Our democratic election system empowers every student to have a voice in shaping university governance. Through secure online voting, you can elect student representatives, club leaders, and union officials. The platform ensures transparency with real-time results and maintains the integrity of each vote through advanced security measures."
-		},
-		{
-			icon: Users,
-			title: "Student Clubs",
-			description: "Join or create clubs and associations",
-			link: "/clubs",
-			onLearnMore: () => setShowClubModal(true),
-			longDescription: "Student clubs are the heart of campus life at DBU. Whether you're interested in academics, sports, culture, technology, or service, there's a club for you. Join existing clubs to connect with like-minded peers or start your own to pursue new interests. Each club receives support, resources, and opportunities to organize events and activities."
-		},
-		{
-			icon: MessageSquare,
-			title: "Voice Your Concerns",
-			description: "Submit complaints and track their resolution",
-			link: "/complaints",
-			onLearnMore: () => setShowConcernsModal(true),
-			longDescription: "Your concerns matter. Our complaint management system provides a direct channel to raise issues about academic matters, facilities, housing, dining services, or any other campus-related concerns. Each complaint is tracked with a unique case ID, assigned to the relevant department, and you can monitor the progress until resolution. We're committed to addressing your concerns promptly and effectively."
-		},
-		{
-			icon: Building,
-			title: "Branch Services",
-			description: "Access specialized services from different branches",
-			link: "/services",
-			onLearnMore: () => setShowServicesModal(true),
-			longDescription: "The Student Union operates through specialized branches, each dedicated to a specific aspect of student life. Our branches include Academic Affairs, Housing Services, Dining Services, Facilities Management, Health & Wellness, Career Services, and more. Each branch has dedicated staff and representatives ready to assist you with services, answer questions, and address concerns in their respective areas."
-		},
-	];
+        const postsList = Array.isArray(postsRes)
+          ? postsRes
+          : postsRes?.posts || postsRes?.data || [];
+        setAnnouncements(postsList.filter((p) => p.type !== "Directive").slice(0, 4));
 
-	const statsArray = [
-		{ number: stats.activeStudents, label: "Active Students" },
-		{ number: stats.clubs, label: "Student Clubs" },
-		{ number: stats.serviceBranches, label: "Service Branches" },
-		{ number: stats.satisfactionRate, label: "Satisfaction Rate" },
-	];
+        const clubsList = Array.isArray(clubsRes)
+          ? clubsRes
+          : clubsRes?.clubs || clubsRes?.data || [];
+        setFeaturedClubs(clubsList.slice(0, 4));
 
-	if (user && (user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true)) {
-		return null;
-	}
+        const eventsList = Array.isArray(eventsRes)
+          ? eventsRes
+          : eventsRes?.events || eventsRes?.data || [];
+        setUpcomingEvents(eventsList.slice(0, 4));
+      } catch (err) {
+        console.error("Error loading home sections:", err);
+      }
 
-	return (
-		<div className="min-h-screen bg-gray-50">
-			{/* Hero Carousel Section — only for guests */}
-			{!user && (
-				<section 
-					className="relative w-full h-[480px] sm:h-[540px] lg:h-[600px] min-h-[460px] max-h-[640px] aspect-[16/9] md:aspect-[21/9] overflow-hidden bg-slate-900"
-					aria-label="Campus Highlights Carousel"
-				>
-					{/* Skeleton Shimmer Loader while initial carousel slides are resolving */}
-					{carouselLoading && (
-						<div className="absolute inset-0 z-20 pointer-events-none bg-slate-900">
-							<div className="w-full h-full animate-pulse bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 absolute inset-0" />
-						</div>
-					)}
+      try {
+        const [userStats, clubStats, branchData, complaintStats] = await Promise.all([
+          apiService.getUserPublicStats().catch(() => ({ total: 0 })),
+          apiService.getClubPublicStats().catch(() => ({ total: 0 })),
+          apiService.getBranches().catch(() => ({ count: 0 })),
+          apiService.getComplaintPublicStats().catch(() => ({ total: 0, resolved: 0 })),
+        ]);
 
-					{carouselSlides.map((slide, index) => {
-						const isFirstSlide = index === 0;
-						const isLoaded = loadedImages[slide.id] || false;
-						const isActive = currentSlide === index;
+        let satisfaction = 95;
+        if (complaintStats && complaintStats.total > 0) {
+          satisfaction = Math.round(((complaintStats.resolved || 0) / complaintStats.total) * 100) || 100;
+        }
 
-						return (
-							<motion.div
-								key={slide.id}
-								initial={{ opacity: 0 }}
-								animate={{ opacity: isActive ? 1 : 0 }}
-								transition={{ duration: 0.8 }}
-								className={`absolute inset-0 z-0 bg-slate-900 ${isActive ? 'pointer-events-auto' : 'pointer-events-none'}`}
-							>
-								{/* Placeholder Shimmer for this specific slide until image finishes loading */}
-								{!isLoaded && (
-									<div className="absolute inset-0 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 animate-pulse" />
-								)}
+        setStats({
+          activeStudents: userStats?.total?.toLocaleString() || "0",
+          clubs: clubStats?.total?.toString() || "0",
+          serviceBranches: branchData?.count?.toString() || "0",
+          satisfactionRate: `${satisfaction}%`,
+        });
+      } catch (statError) {
+        console.error("Error loading stats:", statError);
+      } finally {
+        setIsLoadingStats(false);
+      }
 
-								{/* Blurred fill background */}
-								<img
-									src={slide.image}
-									alt=""
-									aria-hidden="true"
-									width="1920"
-									height="1080"
-									loading={isFirstSlide ? "eager" : "lazy"}
-									fetchPriority={isFirstSlide ? "high" : "low"}
-									decoding="async"
-									onLoad={() => setLoadedImages((prev) => ({ ...prev, [slide.id]: true }))}
-									onError={(e) => {
-										e.target.onerror = null;
-										e.target.src = "/image.png/building..jpg";
-										setLoadedImages((prev) => ({ ...prev, [slide.id]: true }));
-									}}
-									className={`absolute inset-0 w-full h-full object-cover scale-110 blur-xl transition-all duration-1000 ${
-										isLoaded ? 'opacity-80' : 'opacity-0'
-									}`}
-									style={{
-										transform: isActive ? 'scale(1.15)' : 'scale(1.1)',
-										filter: 'brightness(1.3) contrast(1.05) saturate(1.2)',
-									}}
-								/>
+      try {
+        setLeadershipLoading(true);
+        const res = await fetch(`${resolveAssetUrl("/api/leadership/all")}`);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.profiles)) {
+          setLeadershipProfiles(data.profiles);
+        }
+      } catch {
+        // Use fallback leaders gracefully
+      } finally {
+        setLeadershipLoading(false);
+      }
+    };
 
-								{/* Subtle bottom gradient to ensure carousel controls and indicators remain crisp without obscuring the photo */}
-								<div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/60 to-transparent pointer-events-none z-10" />
+    loadHomeContent();
+  }, []);
 
-								{/* Main clear image with explicit aspect ratio attributes and priority preloading on first slide */}
-								<img
-									src={slide.image}
-									alt={slide.caption || `Campus Highlight Slide ${index + 1}`}
-									width="1920"
-									height="1080"
-									loading={isFirstSlide ? "eager" : "lazy"}
-									fetchPriority={isFirstSlide ? "high" : "low"}
-									decoding="async"
-									onLoad={() => setLoadedImages((prev) => ({ ...prev, [slide.id]: true }))}
-									onError={(e) => {
-										e.target.onerror = null;
-										e.target.src = "/images/main_campus_entrance.png";
-										setLoadedImages((prev) => ({ ...prev, [slide.id]: true }));
-									}}
-									className={`absolute inset-0 w-full h-full object-contain transition-all duration-700 ${
-										isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-									}`}
-									style={{
-										transform: isActive ? 'scale(1.02)' : 'scale(1)',
-										filter: 'brightness(1.1) contrast(1.05) saturate(1.1)',
-									}}
-								/>
+  if (user && (user.role === "admin" || user.role === "system_admin" || user.isAdmin === true)) {
+    return null;
+  }
 
-								{/* Admin delete button — only on dynamic (uploaded) slides */}
-								{slide.isDynamic && (user?.isAdmin || ['admin', 'system_admin', 'council_president'].includes(user?.role)) && (
-									<button
-										onClick={() => deleteCarouselSlide(slide.dbId)}
-										title="Remove this slide"
-										className="absolute top-4 right-4 z-30 flex items-center gap-1.5 bg-red-600/90 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg transition-all backdrop-blur-sm cursor-pointer"
-									>
-										<Trash2 className="w-3.5 h-3.5" /> Remove Slide
-									</button>
-								)}
-							</motion.div>
-						);
-					})}
+  const features = [
+    {
+      icon: Vote,
+      title: "Democratic Elections",
+      description: "Participate in verified, transparent university-wide student elections.",
+      link: "/elections",
+      longDescription:
+        "Our democratic election system empowers every DBU student to vote securely for Student Union representatives, campus officials, and council leaders with verified eligibility and real-time oversight.",
+    },
+    {
+      icon: Users,
+      title: "Student Clubs",
+      description: "Join registered academic, cultural, volunteer, and innovation clubs.",
+      link: "/clubs",
+      longDescription:
+        "Student clubs drive campus community and skill development at Debre Berhan University. Discover active societies, apply for membership, attend club sessions, and follow club announcements.",
+    },
+    {
+      icon: MessageSquare,
+      title: "Student Advocacy",
+      description: "Submit formal inquiries or campus concerns and track case updates.",
+      link: "/complaints",
+      longDescription:
+        "Report academic, facility, dining, or dormitory issues directly to the relevant Student Union branch with case tracking from submission through official resolution.",
+    },
+    {
+      icon: Building,
+      title: "Branch Services",
+      description: "Access academic guidance, housing support, and student affairs desks.",
+      link: "/services",
+      longDescription:
+        "Specialized Student Union branches oversee Academic Affairs, Housing & Dormitory Services, Guidance & Counseling, Clubs Coordination, and Campus Welfare.",
+    },
+  ];
 
-					{/* Carousel Navigation Arrows */}
-					<button 
-						onClick={prevSlide}
-						className="absolute left-4 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-4 rounded-full bg-black/40 hover:bg-black/70 text-white transition-all backdrop-blur-md shadow-lg cursor-pointer"
-						aria-label="Previous Slide"
-					>
-						<ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" />
-					</button>
-					<button 
-						onClick={nextSlide}
-						className="absolute right-4 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-4 rounded-full bg-black/40 hover:bg-black/70 text-white transition-all backdrop-blur-md shadow-lg cursor-pointer"
-						aria-label="Next Slide"
-					>
-						<ChevronRight className="w-6 h-6 sm:w-8 sm:h-8" />
-					</button>
+  const directoryCards = [
+    {
+      title: "University Executives",
+      description: "Senior university administration and leadership offices supporting campus affairs.",
+      href: "/executives",
+      icon: Landmark,
+    },
+    {
+      title: "Student Union",
+      description: "Elected student representatives, council assemblies, and union executives.",
+      href: "/student-union",
+      icon: ShieldCheck,
+    },
+    {
+      title: "Student Services",
+      description: "Academic support, guidance, health, dining, and campus life offices.",
+      href: "/student-services",
+      icon: GraduationCap,
+    },
+    {
+      title: "Dormitory Management",
+      description: "Residence hall coordination, housing allocations, and facility services.",
+      href: "/dormitory-management",
+      icon: HomeIcon,
+    },
+  ];
 
-					{/* Carousel Indicators */}
-					<div className="absolute bottom-6 sm:bottom-8 left-1/2 -translate-x-1/2 z-20 flex gap-2.5">
-						{carouselSlides.map((_, index) => (
-							<button
-								key={index}
-								onClick={() => setCurrentSlide(index)}
-								className={`transition-all duration-300 rounded-full cursor-pointer ${
-									currentSlide === index 
-									? 'w-8 h-2.5 bg-blue-500 shadow-md shadow-blue-500/50' 
-									: 'w-2.5 h-2.5 bg-white/40 hover:bg-white/80'
-								}`}
-								aria-label={`Go to slide ${index + 1}`}
-							/>
-						))}
-					</div>
-				</section>
-			)}
+  const displayedLeaders =
+    leadershipProfiles.length > 0 ? leadershipProfiles.slice(0, 3) : FALLBACK_LEADERS;
 
-			{/* Hero Action Bar — Buttons below carousel, guests only */}
-			{!user && (
-				<div className="bg-gradient-to-r from-blue-700 to-blue-900 py-5 px-4">
-					<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-						<div className="text-white text-center sm:text-left">
-							<h3 className="font-bold text-lg text-white">DBU Campus Life & Leadership Portal</h3>
-							<p className="text-blue-200 text-sm">Your unified gateway to student governance, campus services, and organization directories.</p>
-						</div>
-						<div className="flex flex-row gap-3">
-							<motion.button
-								whileHover={{ scale: 1.05, boxShadow: '0 0 24px rgba(59,130,246,0.7)' }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-								onClick={() => scrollToSection('services-section')}
-								className="bg-white text-blue-700 px-7 py-3 rounded-xl font-bold shadow-lg cursor-pointer whitespace-nowrap">
-								Get Started
-							</motion.button>
-							<motion.button
-								whileHover={{ scale: 1.03, boxShadow: '0 0 16px rgba(255,255,255,0.2)' }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-								onClick={() => scrollToSection('leadership')}
-								className="bg-transparent border-2 border-white text-white px-7 py-3 rounded-xl font-bold cursor-pointer whitespace-nowrap hover:bg-white/10">
-								Learn More
-							</motion.button>
-						</div>
-					</div>
-				</div>
-			)}
+  const activeHero = carouselSlides[currentSlide] || DEFAULT_CAROUSEL_SLIDES[0];
 
-			{/* Official Directives Section — only for guests before login */}
-			{!user && (
-				<section className="py-12 bg-white border-b border-gray-200">
-					<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-						<div className="flex flex-col md:flex-row items-center justify-between mb-8">
-							<div>
-								<h2 className="text-3xl font-bold text-red-700 flex items-center gap-2">
-									<span className="w-2 h-8 bg-red-700 rounded-full inline-block"></span>
-									Official Directives
-								</h2>
-								<p className="text-gray-600 mt-1">High-priority updates from University Leadership</p>
-							</div>
-							{user && (user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true) && (
-								<button className="mt-4 md:mt-0 bg-red-700 text-white px-6 py-2 rounded-lg font-medium hover:bg-red-800 transition-colors">
-									+ Post Directive
-								</button>
-							)}
-						</div>
-						
-						<div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-							{directives.length > 0 ? (
-								directives.map((dir) => {
-									let postImage = dir.image || '';
-									if (postImage && !postImage.startsWith('http') && !postImage.startsWith('https')) {
-										const normalizedPath = postImage.startsWith('/') ? postImage : `/${postImage}`;
-										postImage = `${CAROUSEL_API_BASE}${normalizedPath}`;
-									}
-									
-									const authorName = sanitizeAuthorName(dir.author?.name);
-									const authorRole = getProfessionalAuthor(dir.author?.role);
-									const authorImg = dir.author?.profileImage || '';
+  const renderHeroCta = (slide) => {
+    const label = slide.ctaText?.trim() || "Explore Student Clubs";
+    const target = slide.ctaUrl?.trim() || "/clubs";
+    if (/^https?:\/\//i.test(target)) {
+      return (
+        <a
+          href={target}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-semibold text-sm transition-colors shadow-sm"
+        >
+          <span>{label}</span>
+          <ArrowRight className="w-4 h-4" />
+        </a>
+      );
+    }
+    return (
+      <Link
+        to={target}
+        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-semibold text-sm transition-colors shadow-sm"
+      >
+        <span>{label}</span>
+        <ArrowRight className="w-4 h-4" />
+      </Link>
+    );
+  };
 
-									return (
-										<div key={dir._id} className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-											<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-												<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-											</div>
-											<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-												<img 
-													src={authorImg} 
-													className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" 
-													alt="Author" 
-													onError={(e) => { 
-														e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(authorName)}&background=FFF0F0&color=991B1B&size=48`;
-													}} 
-												/>
-												<div>
-													<h4 className="font-bold text-gray-900">{authorName}</h4>
-													<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">{authorRole}</p>
-												</div>
-											</div>
-											{postImage && (
-												<div className="mb-4 rounded-lg overflow-hidden border border-gray-100 max-h-60 flex items-center justify-center bg-gray-50">
-													<img src={postImage} alt={dir.title} className="w-full h-full object-cover" />
-												</div>
-											)}
-											<h3 className="text-xl font-bold text-gray-900 mb-2">{dir.title}</h3>
-											<p className="text-gray-600 mb-6 flex-grow whitespace-pre-line">{dir.content}</p>
-											<div className="flex items-center justify-between pt-4 border-t border-gray-50">
-												<button onClick={() => navigate('/latest')} className="text-red-700 font-medium text-sm hover:underline flex items-center gap-1">Read More <ArrowRight className="w-4 h-4" /></button>
-												<button onClick={() => user ? navigate('/latest') : navigate('/login')} className="text-gray-500 hover:text-blue-600 text-sm flex items-center gap-1">
-													<MessageSquare className="w-4 h-4" /> Save / Acknowledge
-												</button>
-											</div>
-										</div>
-									);
-								})
-							) : (
-								<>
-									{/* Example Directive 1 */}
-									<div className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-										<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-											<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-										</div>
-										<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-											<img src="/image.png/pr sintayew.jpg" className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" alt="Author" onError={(e) => { e.target.src = "https://ui-avatars.com/api/?name=Sintayehu+Ambachew&background=FFF0F0&color=991B1B&size=48" }} />
-											<div>
-												<h4 className="font-bold text-gray-900">Asst. Prof. Sintayehu Ambachew Worku</h4>
-												<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">Assistant Professor in Educational Psychology</p>
-											</div>
-										</div>
-										<h3 className="text-xl font-bold text-gray-900 mb-2">Guidance Workshop on the 3rd Floor this Friday.</h3>
-										<p className="text-gray-600 mb-6 flex-grow">All students are invited to attend our mental health and guidance workshop to discuss student wellbeing and resources available on campus.</p>
-										<div className="flex items-center justify-between pt-4 border-t border-gray-50">
-											<button onClick={() => navigate('/latest')} className="text-red-700 font-medium text-sm hover:underline flex items-center gap-1">Read More <ArrowRight className="w-4 h-4" /></button>
-											<button onClick={() => user ? navigate('/latest') : navigate('/login')} className="text-gray-500 hover:text-blue-600 text-sm flex items-center gap-1">
-												<MessageSquare className="w-4 h-4" /> Save / Acknowledge
-											</button>
-										</div>
-									</div>
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* 1. INSTITUTIONAL HERO CAROUSEL */}
+      <section
+        className="relative w-full h-[380px] sm:h-[450px] lg:h-[520px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        aria-label="Featured campus highlights"
+      >
+        {/* Background Slide Images with smooth crossfade */}
+        {carouselSlides.map((slide, idx) => {
+          const isCurrent = idx === currentSlide;
+          return (
+            <div
+              key={slide.id || idx}
+              className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+                isCurrent ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+              }`}
+            >
+              <img
+                src={slide.imageUrl}
+                alt={slide.title || slide.caption || "DBU Student Union"}
+                className="w-full h-full object-cover object-center"
+                loading={idx === 0 ? "eager" : "lazy"}
+                onError={(e) => {
+                  e.target.onerror = null;
+                  e.target.src = "/images/main_campus_entrance.png";
+                }}
+              />
+              {/* Institutional Navy Overlay for crisp text readability */}
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0B2240]/92 via-[#0B2240]/72 to-[#0B2240]/30" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2240]/80 via-transparent to-transparent" />
+            </div>
+          );
+        })}
 
-									{/* Example Directive 2 */}
-									<div className="bg-white border-2 border-red-100 rounded-xl p-6 relative overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
-										<div className="absolute -right-4 -bottom-4 opacity-5 pointer-events-none">
-											<img src="/images/logo.png" alt="watermark" className="w-32 h-32" />
-										</div>
-										<div className="flex items-center gap-3 mb-4 border-b border-gray-100 pb-4">
-											<img src="/images/genete.png" className="w-12 h-12 rounded-full border-2 border-red-50 object-cover" alt="Author" />
-											<div>
-												<h4 className="font-bold text-gray-900">Genete Fetene</h4>
-												<p className="text-xs text-red-600 font-semibold uppercase tracking-wide">Head of Dormitory Services</p>
-											</div>
-										</div>
-										<h3 className="text-xl font-bold text-gray-900 mb-2">Dormitory Registration for 2nd Year Students is now open.</h3>
-										<p className="text-gray-600 mb-6 flex-grow">Please ensure all required documents are submitted to the housing office before the end of the week. Late submissions will face penalties.</p>
-										<div className="flex items-center justify-between pt-4 border-t border-gray-50">
-											<button onClick={() => navigate('/latest')} className="text-red-700 font-medium text-sm hover:underline flex items-center gap-1">Read More <ArrowRight className="w-4 h-4" /></button>
-											<button onClick={() => user ? navigate('/latest') : navigate('/login')} className="text-gray-500 hover:text-blue-600 text-sm flex items-center gap-1">
-												<MessageSquare className="w-4 h-4" /> Save / Acknowledge
-											</button>
-										</div>
-									</div>
-								</>
-							)}
-						</div>
-					</div>
-				</section>
-			)}
+        {/* Hero Foreground Content */}
+        <div className="relative z-20 h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center">
+          <div className="max-w-2xl text-white py-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-[#0B2240]/80 border border-[#C8922B]/80 text-[#E3B34C] text-xs font-semibold uppercase tracking-wider mb-4">
+              <span>{activeHero.tag || "Debre Berhan University"}</span>
+            </div>
 
-			{/* Stats Section */}
-			<section className="py-16 bg-white">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="grid grid-cols-2 md:grid-cols-4 gap-8">
-						{statsArray.map((stat, index) => (
-							<motion.div
-								key={index}
-								initial={{ opacity: 0, y: 20 }}
-								animate={{ opacity: 1, y: 0 }}
-								transition={{ delay: index * 0.1 }}
-								className="text-center">
-								<div className="text-3xl md:text-4xl font-bold text-blue-600 mb-2">
-									{isLoadingStats ? "..." : stat.number}
-								</div>
-								<div className="text-gray-600">{stat.label}</div>
-							</motion.div>
-						))}
-					</div>
-				</div>
-			</section>
+            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white mb-3">
+              {activeHero.title || "Debre Berhan University Student Union"}
+            </h1>
 
-			{/* Features Section */}
-			<section id="services-section" className="py-20 bg-gray-50">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="text-center mb-16">
-						<h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-							Our Services
-						</h2>
-						<p className="text-xl text-gray-600 max-w-3xl mx-auto">
-							Comprehensive services designed to enhance your university
-							experience
-						</p>
-					</div>
+            {activeHero.description && (
+              <p className="text-sm sm:text-base lg:text-lg text-slate-200 leading-relaxed max-w-xl mb-6 line-clamp-3">
+                {activeHero.description}
+              </p>
+            )}
 
-					<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-						{features.map((feature, index) => (
-							<motion.div
-								key={index}
-								initial={{ opacity: 0, y: 20 }}
-								animate={{ opacity: 1, y: 0 }}
-								transition={{ delay: index * 0.1 }}
-								className="bg-white rounded-2xl p-6 shadow-sm hover:shadow-lg transition-shadow group">
-								<div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center mb-4 group-hover:bg-blue-600 transition-colors">
-									<feature.icon className="w-6 h-6 text-blue-600 group-hover:text-white transition-colors" />
-								</div>
-								<h3 className="text-xl font-semibold text-gray-900 mb-3">
-									{feature.title}
-								</h3>
-								<p className="text-gray-600 mb-4">{feature.description}</p>
-								<button
-									onClick={feature.onLearnMore}
-									className="inline-flex items-center text-blue-600 hover:text-blue-700 font-medium">
-									Learn More
-									<ArrowRight className="w-4 h-4 ml-1" />
-								</button>
-							</motion.div>
-						))}
-					</div>
-				</div>
-			</section>
+            <div className="flex flex-wrap items-center gap-3">
+              {renderHeroCta(activeHero)}
+              <Link
+                to="/services"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/30 font-semibold text-sm transition-colors"
+              >
+                Student Services
+              </Link>
+            </div>
+          </div>
+        </div>
 
-			{/* Upcoming Club Events Hub */}
-			<section className="py-16 bg-blue-50">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="flex flex-col md:flex-row items-center justify-between mb-8">
-						<div>
-							<h2 className="text-3xl font-bold text-gray-900 mb-2">Upcoming Club Events</h2>
-							<p className="text-gray-600">Discover what's happening across all 11 campus clubs.</p>
-						</div>
-						<div className="mt-4 md:mt-0 flex flex-col sm:flex-row gap-4 w-full md:w-auto">
-							<select className="border border-gray-300 rounded-lg px-4 py-2 bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium">
-								<option value="all">All Clubs</option>
-								<option value="begoadragot">Begoadragot</option>
-								<option value="booking">Booking Club</option>
-								<option value="career-dev">Career Development</option>
-								<option value="civil-eng">Civil Engineering</option>
-								<option value="food-eng">Food Engineering</option>
-								<option value="hohe-tesfa">Hohe Tesfa</option>
-								<option value="idea-hub">Idea Hub</option>
-								<option value="law-club">Law Club</option>
-								<option value="mech-club">Mechanical Club</option>
-								<option value="tecktonic">Tecktonic</option>
-								<option value="truth-culture">Truth Culture</option>
-							</select>
-							{user && user.role === 'club_leader' && (
-								<button className="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700 transition-colors whitespace-nowrap shadow-sm">
-									+ Post Event
-								</button>
-							)}
-						</div>
-					</div>
+        {/* Navigation Arrows & Restrained Indicator Controls */}
+        {carouselSlides.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={prevSlide}
+              aria-label="Previous highlight"
+              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/70 hover:bg-[#0B2240] text-white border border-white/25 items-center justify-center transition-colors"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={nextSlide}
+              aria-label="Next highlight"
+              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/70 hover:bg-[#0B2240] text-white border border-white/25 items-center justify-center transition-colors"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
 
-					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-						{/* Example Event */}
-						<div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden flex flex-col h-full hover:shadow-md transition-shadow">
-							<div className="h-32 bg-blue-600 p-6 flex flex-col justify-end bg-gradient-to-tr from-blue-700 to-blue-500">
-								<span className="text-blue-100 font-bold text-xs uppercase tracking-wider mb-1">Tecktonic</span>
-								<h3 className="text-white text-xl font-bold leading-tight">Annual Hackathon</h3>
-							</div>
-							<div className="p-6 flex flex-col flex-grow">
-								<div className="flex justify-between text-sm text-gray-500 mb-4 font-medium">
-									<span>📅 Oct 15, 2026</span>
-									<span>📍 Block 42 Lab</span>
-								</div>
-								<p className="text-gray-600 mb-6 flex-grow text-sm">Join us for a 24-hour coding sprint to build innovative solutions for campus problems. Top 3 teams win incubation space!</p>
-								<button onClick={() => navigate('/events')} className="w-full border-2 border-blue-600 text-blue-600 font-bold py-2.5 rounded-lg hover:bg-blue-50 transition-colors mt-auto">Explore Events</button>
-							</div>
-						</div>
-					</div>
-				</div>
-			</section>
+            <div className="absolute bottom-4 left-0 right-0 z-30 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                {carouselSlides.slice(0, 8).map((slide, idx) => (
+                  <button
+                    key={slide.id || idx}
+                    type="button"
+                    onClick={() => setCurrentSlide(idx)}
+                    aria-label={`Go to slide ${idx + 1}`}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === currentSlide
+                        ? "w-8 bg-[#E3B34C]"
+                        : "w-3 bg-white/45 hover:bg-white/75"
+                    }`}
+                  />
+                ))}
+              </div>
 
-			{/* Leadership Hub Section */}
-			<section id="leadership" className="py-20 bg-white scroll-mt-24">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="text-center mb-14">
-						<h2 className="text-3xl md:text-4xl font-black text-gray-900 mb-4 tracking-tight">
-							Leadership &amp; Administration
-						</h2>
-						<p className="text-lg text-gray-600 max-w-2xl mx-auto">
-							Meet the dedicated teams guiding Debre Berhan University's student affairs, services, and campus life.
-						</p>
-					</div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-200 bg-[#0B2240]/75 px-2.5 py-1 rounded border border-white/15">
+                  {currentSlide + 1} / {carouselSlides.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsAutoPlaying((p) => !p)}
+                  aria-label={isAutoPlaying ? "Pause carousel" : "Play carousel"}
+                  className="w-7 h-7 rounded bg-[#0B2240]/75 hover:bg-[#0B2240] text-white border border-white/15 flex items-center justify-center"
+                >
+                  {isAutoPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
 
-					<div className={`grid grid-cols-1 sm:grid-cols-2 ${user ? "lg:grid-cols-3" : "lg:grid-cols-4"} gap-6`}>
-						{/* University Executives */}
-						{!user && (
-							<motion.div
-								initial={{ opacity: 0, y: 20 }}
-								animate={{ opacity: 1, y: 0 }}
-								transition={{ delay: 0 }}
-								className="group bg-gradient-to-br from-sky-50 to-blue-100 border border-sky-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-								onClick={() => navigate('/executives')}
-							>
-								<div className="w-12 h-12 bg-sky-700 rounded-xl flex items-center justify-center text-white text-2xl shadow">🏛</div>
-								<div>
-									<h3 className="text-lg font-extrabold text-sky-900 mb-1">University Executives</h3>
-									<p className="text-sky-800 text-sm">Dean, Vice Deans, and senior administrative leadership of the student affairs office.</p>
-								</div>
-								<span className="mt-auto text-sky-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
-									View Directory <ArrowRight className="w-4 h-4" />
-								</span>
-							</motion.div>
-						)}
+        {carouselLoading && (
+          <div className="sr-only">Loading campus highlights...</div>
+        )}
+      </section>
 
-						{/* Student Union */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.08 }}
-							className="group bg-gradient-to-br from-blue-50 to-indigo-100 border border-blue-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/student-union')}
-						>
-							<div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🗳</div>
-							<div>
-								<h3 className="text-lg font-extrabold text-blue-900 mb-1">Student Union</h3>
-								<p className="text-blue-800 text-sm">Elected student representatives leading union activities, campus governance, and student rights.</p>
-							</div>
-							<span className="mt-auto text-blue-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
-								View Directory <ArrowRight className="w-4 h-4" />
-							</span>
-						</motion.div>
+      {/* 2. INSTITUTIONAL METRICS STRIP */}
+      <section className="bg-[#0B2240] text-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center md:text-left">
+            {[
+              { number: stats.activeStudents, label: "Registered Students" },
+              { number: stats.clubs, label: "Active Student Clubs" },
+              { number: stats.serviceBranches, label: "Union Service Branches" },
+              { number: stats.satisfactionRate, label: "Issue Resolution Rate" },
+            ].map((item) => (
+              <div key={item.label} className="md:border-l md:border-white/15 md:pl-5 first:border-l-0 first:pl-0">
+                <div className="text-2xl sm:text-3xl font-bold text-[#E3B34C]">
+                  {isLoadingStats ? "--" : item.number}
+                </div>
+                <div className="text-xs sm:text-sm text-slate-300 font-medium mt-0.5">{item.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-						{/* Student Services */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.16 }}
-							className="group bg-gradient-to-br from-rose-50 to-pink-100 border border-rose-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/student-services')}
-						>
-							<div className="w-12 h-12 bg-rose-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🤝</div>
-							<div>
-								<h3 className="text-lg font-extrabold text-rose-900 mb-1">Student Services</h3>
-								<p className="text-rose-800 text-sm">Guidance counselors, psychologists, and support staff dedicated to student wellbeing.</p>
-							</div>
-							<span className="mt-auto text-rose-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
-								View Directory <ArrowRight className="w-4 h-4" />
-							</span>
-						</motion.div>
+      {/* 3. OFFICIAL DIRECTIVES */}
+      <section className="py-12 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+                University Communications
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2240]">
+                Official Union Directives
+              </h2>
+              <p className="text-sm text-slate-600 mt-1">
+                Authoritative notices, circulars, and policy directives issued by university student leadership.
+              </p>
+            </div>
+            <Link
+              to="/latest"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0B2240] hover:text-[#C8922B] transition-colors shrink-0"
+            >
+              <span>View All Updates</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
 
-						{/* Dormitory Management */}
-						<motion.div
-							initial={{ opacity: 0, y: 20 }}
-							animate={{ opacity: 1, y: 0 }}
-							transition={{ delay: 0.24 }}
-							className="group bg-gradient-to-br from-emerald-50 to-green-100 border border-emerald-200 rounded-2xl p-6 flex flex-col items-start gap-4 cursor-pointer hover:shadow-lg hover:scale-[1.03] transition-all duration-300"
-							onClick={() => navigate('/dormitory-management')}
-						>
-							<div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center text-white text-2xl shadow">🏠</div>
-							<div>
-								<h3 className="text-lg font-extrabold text-emerald-900 mb-1">Dormitory Management</h3>
-								<p className="text-emerald-800 text-sm">Housing supervisors and accommodation coordinators managing student residential life.</p>
-							</div>
-							<span className="mt-auto text-emerald-700 font-bold text-sm flex items-center gap-1 group-hover:gap-2 transition-all">
-								View Directory <ArrowRight className="w-4 h-4" />
-							</span>
-						</motion.div>
-					</div>
-				</div>
-			</section>
+          {directives.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-10 text-center">
+              <FileText className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+              <p className="text-sm font-semibold text-slate-700">No official directives published yet</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Issued university directives and notices will appear here once published.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {directives.slice(0, 3).map((item) => (
+                <article
+                  key={item._id}
+                  onClick={() => setSelectedDirective(item)}
+                  className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md hover:border-[#0B2240]/30 transition-all cursor-pointer flex flex-col"
+                >
+                  <div className="aspect-[16/9] w-full bg-[#0B2240] overflow-hidden relative">
+                    {item.image ? (
+                      <img
+                        src={resolveAssetUrl(item.image)}
+                        alt={item.title}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.target.style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#0B2240] to-[#13345D]">
+                        <img
+                          src="/images/dblogo.png"
+                          alt="DBU Crest"
+                          className="w-12 h-12 object-contain rounded-full bg-white p-1 mb-2"
+                        />
+                        <span className="text-[11px] uppercase tracking-widest text-[#E3B34C] font-bold">
+                          Official Circular
+                        </span>
+                      </div>
+                    )}
+                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-[#0B2240]/90 text-[#E3B34C] text-[11px] font-bold uppercase tracking-wider border border-[#C8922B]/50">
+                      Directive
+                    </span>
+                  </div>
 
-			{/* The four gateway cards above route to dedicated directory pages — no profile listing here */}
-			{/* Announcements Section */}
-			<section className="py-20 bg-white">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-					<div className="text-center mb-16">
-						<h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-							Latest Announcements
-						</h2>
-						<p className="text-xl text-gray-600 max-w-3xl mx-auto">
-							Stay up to date with the latest news and updates from university leadership.
-						</p>
-					</div>
+                  <div className="p-5 flex-1 flex flex-col">
+                    <div className="text-xs text-slate-500 font-medium mb-2">
+                      {new Date(item.date || item.createdAt).toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
+                    </div>
+                    <h3 className="text-lg font-bold text-[#0B2240] mb-2 line-clamp-2">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-slate-600 line-clamp-3 flex-1 leading-relaxed">
+                      {item.content}
+                    </p>
+                    <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#0B2240]">
+                      <span>{sanitizeAuthorName(item.author?.name)}</span>
+                      <span className="inline-flex items-center gap-1 text-[#C8922B]">
+                        Read Directive <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
-					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {/* 4. ANNOUNCEMENTS & FEATURED CLUB STORIES + UPCOMING EVENTS */}
+      <section className="py-12 bg-slate-50 border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            {/* Latest Announcements & Featured Club Stories */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+                    Campus Feed
+                  </p>
+                  <h2 className="text-2xl font-bold text-[#0B2240]">
+                    Announcements &amp; Featured Highlights
+                  </h2>
+                </div>
+                <Link
+                  to="/latest"
+                  className="text-sm font-semibold text-[#0B2240] hover:text-[#C8922B] inline-flex items-center gap-1 shrink-0"
+                >
+                  All News <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
 
-						{announcements.length > 0 ? (
-							announcements.map((announcement, index) => (
-								<motion.div
-									key={announcement.id}
-									initial={{ opacity: 0, y: 20 }}
-									animate={{ opacity: 1, y: 0 }}
-									transition={{ delay: index * 0.1 }}
-									className={`bg-gray-50 rounded-xl p-6 hover:shadow-md transition-shadow ${announcement.urgent ? "border-l-4 border-red-500" : ""}`}>
-									{announcement.urgent && (
-										<span className="inline-block bg-red-100 text-red-800 text-xs px-2 py-1 rounded-full mb-3">Urgent</span>
-									)}
-									<h3 className="text-lg font-semibold text-gray-900 mb-2">{announcement.title}</h3>
-									<p className="text-sm text-gray-500">{new Date(announcement.date).toLocaleDateString()}</p>
-								</motion.div>
-							))
-						) : (
-							<div className="col-span-3 text-center py-12">
-								<p className="text-gray-500">No announcements available at the moment</p>
-							</div>
-						)}
-					</div>
-				</div>
-			</section>
+              {announcements.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+                  <Megaphone className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                  <p className="text-sm text-slate-600 font-medium">No recent announcements posted.</p>
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {announcements.map((post) => (
+                    <article
+                      key={post._id}
+                      onClick={() => setSelectedAnnouncement(post)}
+                      className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 hover:border-[#0B2240]/35 hover:shadow-sm transition-all cursor-pointer flex gap-4 items-start"
+                    >
+                      {post.image && (
+                        <img
+                          src={resolveAssetUrl(post.image)}
+                          alt={post.title}
+                          className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg object-cover shrink-0 border border-slate-200"
+                          onError={(e) => {
+                            e.target.style.display = "none";
+                          }}
+                        />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-[#0B2240]">
+                            {post.type || "Announcement"}
+                          </span>
+                          {post.club_id && typeof post.club_id === "object" && post.club_id.name && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              {post.club_id.name}
+                            </span>
+                          )}
+                          {post.important && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                              Urgent
+                            </span>
+                          )}
+                          <span className="text-xs text-slate-400 ml-auto">
+                            {new Date(post.date || post.publishedAt || post.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 line-clamp-1">
+                          {post.title}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-600 mt-1 line-clamp-2">
+                          {post.description || post.content}
+                        </p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
 
+            {/* Upcoming Campus Events */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+                    Calendar
+                  </p>
+                  <h2 className="text-2xl font-bold text-[#0B2240]">Upcoming Events</h2>
+                </div>
+                <Link
+                  to="/events"
+                  className="text-sm font-semibold text-[#0B2240] hover:text-[#C8922B] inline-flex items-center gap-1 shrink-0"
+                >
+                  Full Schedule <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
 
-			<section className="py-20 bg-gradient-to-r from-blue-700 to-blue-500 text-white">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-					<h2 className="text-3xl md:text-4xl font-bold mb-4">
-						Join the Student Affairs Community
-					</h2>
-					<p className="text-xl text-blue-100 mb-8 max-w-3xl mx-auto">
-						Make your voice heard, drive change, and enhance your university
-						experience
-					</p>
-					{!user && (
-						<Link
-							to="/login"
-							className="bg-white text-blue-700 px-8 py-4 rounded-xl font-semibold hover:bg-blue-50 transition-colors inline-flex items-center">
-							Get Started Today
-							<ArrowRight className="w-5 h-5 ml-2" />
-						</Link>
-					)}
-				</div>
-			</section>
+              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+                {upcomingEvents.length === 0 ? (
+                  <div className="py-8 text-center">
+                    <Calendar className="w-9 h-9 text-slate-400 mx-auto mb-2" />
+                    <p className="text-sm font-semibold text-slate-700">No upcoming events scheduled</p>
+                    <p className="text-xs text-slate-500 mt-1 mb-4">
+                      Check the campus events directory for upcoming club sessions and union programs.
+                    </p>
+                    <Link
+                      to="/events"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B2240] text-white text-xs font-semibold hover:bg-[#13345D]"
+                    >
+                      Explore Events Page
+                    </Link>
+                  </div>
+                ) : (
+                  upcomingEvents.map((ev, i) => {
+                    const evDate = ev.date ? new Date(ev.date) : null;
+                    return (
+                      <div
+                        key={ev._id || i}
+                        className="flex items-start gap-3.5 pb-4 border-b border-slate-100 last:border-b-0 last:pb-0"
+                      >
+                        <div className="w-12 h-12 rounded-lg bg-[#0B2240] text-white flex flex-col items-center justify-center shrink-0 border-b-2 border-[#C8922B]">
+                          <span className="text-[10px] uppercase font-bold text-[#E3B34C]">
+                            {evDate ? evDate.toLocaleDateString("en-US", { month: "short" }) : "TBA"}
+                          </span>
+                          <span className="text-base font-bold leading-none">
+                            {evDate ? evDate.getDate() : "--"}
+                          </span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-bold text-slate-900 line-clamp-1">{ev.title}</h3>
+                          <p className="text-xs text-[#0B2240] font-medium mt-0.5">
+                            {ev.clubName || ev.club?.name || "DBU Student Activity"}
+                          </p>
+                          {ev.location && (
+                            <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
+                              <MapPin className="w-3 h-3" /> {ev.location}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-			{/* Modals */}
-			{showElectionModal && (
-				<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setShowElectionModal(false)}>
-					<motion.div
-						initial={{ opacity: 0, scale: 0.9 }}
-						animate={{ opacity: 1, scale: 1 }}
-						className="bg-white rounded-xl p-8 max-w-2xl w-full"
-						onClick={(e) => e.stopPropagation()}>
-						<h3 className="text-2xl font-bold text-gray-900 mb-4">Democratic Elections</h3>
-						<p className="text-gray-700 mb-6">{features[0].longDescription}</p>
-						<div className="flex gap-4">
-							<Link to="/elections" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors">Go to Elections</Link>
-							<button onClick={() => setShowElectionModal(false)} className="bg-gray-200 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-300 transition-colors">Close</button>
-						</div>
-					</motion.div>
-				</div>
-			)}
+      {/* 5. FEATURED CLUBS */}
+      <section className="py-12 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+                Student Life &amp; Societies
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2240]">Featured Student Clubs</h2>
+              <p className="text-sm text-slate-600 mt-1">
+                Connect with recognized academic, service, innovation, and cultural clubs across DBU campuses.
+              </p>
+            </div>
+            <Link
+              to="/clubs"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0B2240] hover:text-[#C8922B] shrink-0"
+            >
+              <span>Browse All Clubs</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
 
-			{showClubModal && (
-				<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setShowClubModal(false)}>
-					<motion.div
-						initial={{ opacity: 0, scale: 0.9 }}
-						animate={{ opacity: 1, scale: 1 }}
-						className="bg-white rounded-xl p-8 max-w-2xl w-full"
-						onClick={(e) => e.stopPropagation()}>
-						<h3 className="text-2xl font-bold text-gray-900 mb-4">Student Clubs</h3>
-						<p className="text-gray-700 mb-6">{features[1].longDescription}</p>
-						<div className="flex gap-4">
-							<Link to="/clubs" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors">Explore Clubs</Link>
-							<button onClick={() => setShowClubModal(false)} className="bg-gray-200 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-300 transition-colors">Close</button>
-						</div>
-					</motion.div>
-				</div>
-			)}
+          {featuredClubs.length === 0 ? (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center">
+              <Users className="w-9 h-9 text-slate-400 mx-auto mb-2" />
+              <p className="text-sm text-slate-600 font-medium">Explore registered student clubs in the Clubs directory.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {featuredClubs.map((club) => (
+                <Link
+                  key={club._id}
+                  to={`/clubs/${club._id}`}
+                  className="group bg-slate-50 hover:bg-white rounded-xl border border-slate-200 hover:border-[#0B2240]/35 hover:shadow-md transition-all p-5 flex flex-col"
+                >
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-11 h-11 rounded-lg bg-[#0B2240] text-white font-bold flex items-center justify-center shrink-0 text-sm border-b-2 border-[#C8922B]">
+                      {club.name?.slice(0, 2).toUpperCase() || "CL"}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#0B2240] truncate group-hover:text-[#C8922B] transition-colors">
+                        {club.name}
+                      </h3>
+                      <p className="text-xs text-slate-500 truncate">{club.category || "Student Organization"}</p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed flex-1 mb-4">
+                    {club.description || club.mission || "Active student club contributing to campus collaboration and growth."}
+                  </p>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-200/80 text-xs">
+                    <span className="text-slate-500 font-medium">{club.campus || "Main Campus"}</span>
+                    <span className="font-semibold text-[#0B2240] group-hover:underline">View Club</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
-			{showConcernsModal && (
-				<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setShowConcernsModal(false)}>
-					<motion.div
-						initial={{ opacity: 0, scale: 0.9 }}
-						animate={{ opacity: 1, scale: 1 }}
-						className="bg-white rounded-xl p-8 max-w-2xl w-full"
-						onClick={(e) => e.stopPropagation()}>
-						<h3 className="text-2xl font-bold text-gray-900 mb-4">Voice Your Concerns</h3>
-						<p className="text-gray-700 mb-6">{features[2].longDescription}</p>
-						<div className="flex gap-4">
-							<Link to="/complaints" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors">Submit Complaint</Link>
-							<button onClick={() => setShowConcernsModal(false)} className="bg-gray-200 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-300 transition-colors">Close</button>
-						</div>
-					</motion.div>
-				</div>
-			)}
+      {/* 6. CORE SERVICES */}
+      <section className="py-12 bg-slate-50 border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-9">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+              Student Support Ecosystem
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2240]">
+              Core Student Union Services
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              Essential digital portals built for student governance, clubs, advocacy, and daily campus services.
+            </p>
+          </div>
 
-			{showServicesModal && (
-				<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setShowServicesModal(false)}>
-					<motion.div
-						initial={{ opacity: 0, scale: 0.9 }}
-						animate={{ opacity: 1, scale: 1 }}
-						className="bg-white rounded-xl p-8 max-w-2xl w-full"
-						onClick={(e) => e.stopPropagation()}>
-						<h3 className="text-2xl font-bold text-gray-900 mb-4">Branch Services</h3>
-						<p className="text-gray-700 mb-6">{features[3].longDescription}</p>
-						<div className="flex gap-4">
-							<Link to="/services" className="bg-white text-blue-600 px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors">View Services</Link>
-							<button onClick={() => setShowServicesModal(false)} className="bg-gray-200 text-gray-800 px-6 py-2 rounded-lg hover:bg-gray-300 transition-colors">Close</button>
-						</div>
-					</motion.div>
-				</div>
-			)}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {features.map((feature) => {
+              const Icon = feature.icon;
+              return (
+                <div
+                  key={feature.title}
+                  className="bg-white rounded-xl p-6 border border-slate-200 shadow-xs hover:shadow-md hover:border-[#0B2240]/30 transition-all flex flex-col"
+                >
+                  <div className="w-11 h-11 rounded-lg bg-[#0B2240] text-[#E3B34C] flex items-center justify-center mb-4">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#0B2240] mb-2">{feature.title}</h3>
+                  <p className="text-sm text-slate-600 mb-4 flex-1 leading-relaxed">{feature.description}</p>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setActiveFeatureModal(feature)}
+                      className="text-xs font-semibold text-slate-500 hover:text-[#0B2240]"
+                    >
+                      Details
+                    </button>
+                    <Link
+                      to={feature.link}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#0B2240] hover:text-[#C8922B]"
+                    >
+                      <span>Open</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
 
+      {/* 7. UNION & LEADERSHIP DIRECTORY */}
+      <section className="py-12 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-8">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#C8922B] mb-1">
+              Governance &amp; Administration
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2240]">
+              Student Affairs &amp; Union Directory
+            </h2>
+          </div>
 
-			{/* Presidential Profile Modal — for static fallback cards */}
-			{selectedProfile && (
-				<div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4" onClick={() => setSelectedProfile(null)}>
-					<motion.div
-						initial={{ opacity: 0, scale: 0.85, y: 30 }}
-						animate={{ opacity: 1, scale: 1, y: 0 }}
-						transition={{ duration: 0.3, ease: "easeOut" }}
-						className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<div className="relative h-72 overflow-hidden bg-gradient-to-br from-blue-800 to-blue-600">
-							<img src={selectedProfile.image} alt={selectedProfile.name} className="w-full h-full object-cover object-top scale-110" onError={(e) => { e.target.src = selectedProfile.fallback; }} />
-							<div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-							<div className="absolute bottom-5 left-6 right-16 text-white">
-								<h2 className="text-2xl font-bold drop-shadow-lg leading-tight">{selectedProfile.name}</h2>
-								<p className="text-blue-300 font-semibold text-sm mt-1">{selectedProfile.title}</p>
-							</div>
-							<button onClick={() => setSelectedProfile(null)} className="absolute top-4 right-4 w-9 h-9 bg-white/20 hover:bg-white/50 text-white rounded-full flex items-center justify-center text-2xl font-bold transition-colors backdrop-blur-sm" aria-label="Close">&times;</button>
-						</div>
-						<div className="p-6 space-y-3 max-h-60 overflow-y-auto">
-							{selectedProfile.bio.map((item, i) => (
-								<div key={i} className="bg-blue-50 border border-blue-100 rounded-xl p-4">
-									<p className="text-xs font-bold text-blue-700 uppercase tracking-wider mb-1">{item.label}</p>
-									<p className="text-gray-700 text-sm leading-relaxed">{item.text}</p>
-								</div>
-							))}
-						</div>
-						<div className="px-6 pb-6 pt-2">
-							<button onClick={() => setSelectedProfile(null)} className="w-full bg-gradient-to-r from-blue-600 to-blue-700 text-white py-3 rounded-xl font-bold hover:from-blue-700 hover:to-blue-800 transition-all duration-200 shadow-md">Close</button>
-						</div>
-					</motion.div>
-				</div>
-			)}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-10">
+            {directoryCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <Link
+                  key={card.href}
+                  to={card.href}
+                  className="group bg-slate-50 hover:bg-white rounded-xl p-5 border border-slate-200 hover:border-[#0B2240]/35 hover:shadow-sm transition-all flex flex-col"
+                >
+                  <div className="w-10 h-10 rounded-lg bg-[#0B2240]/10 text-[#0B2240] flex items-center justify-center mb-3 group-hover:bg-[#0B2240] group-hover:text-[#E3B34C] transition-colors">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-sm font-bold text-[#0B2240] mb-1">{card.title}</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed flex-1">{card.description}</p>
+                </Link>
+              );
+            })}
+          </div>
 
-		</div>
-	);
+          {/* Student Affairs Leadership Profiles */}
+          {!leadershipLoading && displayedLeaders.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {displayedLeaders.map((profile) => {
+                const imgSrc = profile.imageUrl
+                  ? profile.imageUrl.startsWith("/uploads")
+                    ? resolveAssetUrl(profile.imageUrl)
+                    : profile.imageUrl
+                  : profile.fallback;
+                return (
+                  <div
+                    key={profile._id || profile.name}
+                    className="bg-slate-50 rounded-xl border border-slate-200 p-5 flex items-start gap-4 hover:shadow-sm transition-shadow"
+                  >
+                    <img
+                      src={imgSrc}
+                      alt={profile.name}
+                      className="w-16 h-16 rounded-full object-cover border-2 border-[#C8922B] shrink-0 bg-white"
+                      onError={(e) => {
+                        e.target.onerror = null;
+                        e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                          profile.name || "DBU"
+                        )}&background=0B2240&color=FFFFFF&size=200`;
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#0B2240]">{profile.name}</h3>
+                      <p className="text-xs font-semibold text-[#C8922B] mt-0.5">
+                        {profile.role || profile.title}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-2 line-clamp-2">{profile.bio}</p>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfile(profile)}
+                        className="mt-2 text-xs font-semibold text-[#0B2240] hover:underline"
+                      >
+                        Read Bio
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 8. BOTTOM INSTITUTIONAL CALL TO ACTION */}
+      <section className="py-12 bg-[#0B2240] text-white">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+          <Award className="w-9 h-9 text-[#E3B34C] mx-auto mb-3" />
+          <h2 className="text-2xl sm:text-3xl font-bold mb-2">
+            Active Participation Across Every Campus
+          </h2>
+          <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto mb-6">
+            Sign in with your Debre Berhan University student credentials to join student organizations, vote in elections, and access campus services.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              to="/login"
+              className="px-6 py-2.5 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white text-sm font-semibold transition-colors"
+            >
+              Student Portal Sign In
+            </Link>
+            <Link
+              to="/clubs"
+              className="px-6 py-2.5 rounded-lg border border-white/30 hover:bg-white/10 text-white text-sm font-semibold transition-colors"
+            >
+              Browse Student Clubs
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* MODALS */}
+      {selectedDirective && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="bg-[#0B2240] text-white px-6 py-4 flex items-center justify-between sticky top-0">
+              <span className="text-xs font-bold uppercase tracking-widest text-[#E3B34C]">
+                Official Union Directive
+              </span>
+              <button type="button" onClick={() => setSelectedDirective(null)} className="text-slate-300 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {selectedDirective.image && (
+                <img
+                  src={resolveAssetUrl(selectedDirective.image)}
+                  alt={selectedDirective.title}
+                  className="w-full h-56 object-cover rounded-lg border border-slate-200"
+                />
+              )}
+              <div className="text-xs text-slate-500">
+                Issued{" "}
+                {new Date(selectedDirective.date || selectedDirective.createdAt).toLocaleDateString()} &middot;{" "}
+                {sanitizeAuthorName(selectedDirective.author?.name)}
+              </div>
+              <h3 className="text-xl font-bold text-[#0B2240]">{selectedDirective.title}</h3>
+              <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+                {selectedDirective.content}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedAnnouncement && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="bg-[#0B2240] text-white px-6 py-4 flex items-center justify-between sticky top-0">
+              <span className="text-xs font-bold uppercase tracking-widest text-[#E3B34C]">
+                {selectedAnnouncement.type || "Announcement"}
+              </span>
+              <button type="button" onClick={() => setSelectedAnnouncement(null)} className="text-slate-300 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {selectedAnnouncement.image && (
+                <img
+                  src={resolveAssetUrl(selectedAnnouncement.image)}
+                  alt={selectedAnnouncement.title}
+                  className="w-full h-56 object-cover rounded-lg border border-slate-200"
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span>
+                  {new Date(
+                    selectedAnnouncement.date || selectedAnnouncement.publishedAt || selectedAnnouncement.createdAt
+                  ).toLocaleDateString()}
+                </span>
+                {selectedAnnouncement.club_id?.name && (
+                  <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                    {selectedAnnouncement.club_id.name}
+                  </span>
+                )}
+              </div>
+              <h3 className="text-xl font-bold text-[#0B2240]">{selectedAnnouncement.title}</h3>
+              <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+                {selectedAnnouncement.content}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeFeatureModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#0B2240] text-white px-6 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold">{activeFeatureModal.title}</h3>
+              <button type="button" onClick={() => setActiveFeatureModal(null)} className="text-slate-300 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-700 leading-relaxed">{activeFeatureModal.longDescription}</p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveFeatureModal(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                >
+                  Close
+                </button>
+                <Link
+                  to={activeFeatureModal.link}
+                  onClick={() => setActiveFeatureModal(null)}
+                  className="px-4 py-2 rounded-lg bg-[#0B2240] text-white text-xs font-semibold hover:bg-[#13345D]"
+                >
+                  Go to Portal
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedProfile && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#0B2240] text-white px-6 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold">{selectedProfile.name}</h3>
+              <button type="button" onClick={() => setSelectedProfile(null)} className="text-slate-300 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#C8922B]">
+                {selectedProfile.role || selectedProfile.title}
+              </p>
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                {selectedProfile.bio}
+              </p>
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedProfile(null)}
+                  className="px-4 py-2 rounded-lg bg-[#0B2240] text-white text-xs font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };

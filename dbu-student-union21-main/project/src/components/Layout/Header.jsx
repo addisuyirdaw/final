@@ -1,7 +1,7 @@
 /** @format */
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import { Menu, X, User, LogOut, Bell, MapPin, Mail, CircleUserRound, Building2 } from "lucide-react";
+import { Menu, X, User, LogOut, Bell, ChevronDown, Landmark, Settings } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { useNotifications } from "../../contexts/NotificationContext";
 import { useFeatureVisibility } from "../../contexts/FeatureVisibilityContext";
@@ -108,9 +108,9 @@ export function Header() {
 		if (!dept.name) return false;
 		const nameLower = dept.name.toLowerCase().trim();
 		if (coreNames.includes(nameLower)) return false;
-		
-		const matchesBlacklist = blacklist.some(item => 
-			nameLower === item || 
+
+		const matchesBlacklist = blacklist.some(item =>
+			nameLower === item ||
 			nameLower.startsWith(item) ||
 			nameLower.includes("vice president") ||
 			nameLower.includes("audit and finace")
@@ -137,7 +137,7 @@ export function Header() {
 					? [
 						{ name: "Budget", href: "/budget" },
 						{ name: "Grants", href: "/grants" },
-					  ]
+					]
 					: []),
 				...(electionVisible ? [{ name: "Elections", href: "/elections" }] : []),
 				...(servicesVisible ? [{ name: "Services", href: "/services" }] : []),
@@ -148,7 +148,7 @@ export function Header() {
 							name: "Submit Proposal",
 							href: "/submit-proposal",
 						},
-					  ]
+					]
 					: []),
 				{ name: "My Profile", href: "/profile" },
 			]
@@ -156,128 +156,100 @@ export function Header() {
 	];
 
 	return (
-		<header className="bg-white shadow-sm border-b border-gray-200">
-			{/* Clean Minimalist Top Utility Bar */}
-			<div className="bg-sky-900 text-white border-b border-sky-800/80">
+		<header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
+			{/* Slim Institutional Top Bar */}
+			<div className="bg-[#0B2240] text-white border-b border-[#16365F]">
 				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5">
 					<div className="flex items-center justify-between text-xs">
-						<div className="flex items-center gap-2 text-sky-100 font-medium">
-							<span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
-							<span>Debre Berhan University • Student Union Platform</span>
+						<div className="flex items-center gap-2 text-slate-200 font-medium">
+							<span className="w-2 h-2 rounded-full bg-[#C8922B]"></span>
+							<span>Debre Berhan University &middot; Official Student Union Portal</span>
 						</div>
-						<div className="hidden sm:flex items-center gap-5 text-sky-200">
-							<a
-								href="/about"
-								className="hover:text-white transition-colors"
-							>
-								About
-							</a>
+						<div className="hidden sm:flex items-center gap-5 text-slate-300">
+							<Link to="/latest" className="hover:text-white transition-colors">
+								Latest Updates
+							</Link>
+							<Link to="/about" className="hover:text-white transition-colors">
+								About Union
+							</Link>
 							<a
 								href="https://www.dbu.edu.et/"
 								target="_blank"
 								rel="noreferrer"
-								className="hover:text-white transition-colors"
+								className="hover:text-[#E3B34C] transition-colors font-medium"
 							>
-								Official University Site
+								dbu.edu.et
 							</a>
 						</div>
 					</div>
 				</div>
 			</div>
 
-			{/* University Brand Bar */}
-			<div className="bg-white border-b border-gray-100">
-				<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
-					<div className="flex items-center justify-between gap-4">
-						<div className="flex items-center gap-3.5">
-							{/* White rounded logo box showcasing BOTH logos side-by-side */}
-							<div className="h-16 sm:h-20 px-3 py-1.5 rounded-2xl border border-slate-200/90 bg-white flex items-center justify-center gap-2.5 shadow-xs shrink-0">
-								<TemariNetMark className="w-10 h-10 sm:w-12 sm:h-12 shrink-0" size={48} animated={true} />
-								<div className="h-8 w-px bg-slate-200"></div>
-								<img
-									src="/images/dblogo.png"
-									alt="Debre Berhan University Crest"
-									className="w-9 h-9 sm:w-11 sm:h-11 object-contain rounded-full shrink-0"
-								/>
-							</div>
-							<div>
-								<div className="flex items-center gap-2">
-									<Link to="/" className="flex items-center text-2xl sm:text-3xl md:text-4xl font-black tracking-tight leading-none hover:opacity-95 transition-opacity">
-										<span className="text-slate-900">Temari</span>
-										<span className="text-[#FF7A00]">Net</span>
-									</Link>
-								</div>
-								<p className="text-xs md:text-sm text-slate-500 mt-1 font-medium">
-									Student Union & Service Network
-								</p>
-							</div>
-						</div>
-						<a
-							href="https://www.dbu.edu.et/"
-							target="_blank"
-							rel="noreferrer"
-							className="hidden sm:inline-flex bg-sky-50 text-sky-700 px-4 py-2 rounded-xl hover:bg-sky-100 transition-colors font-semibold text-sm border border-sky-200"
-						>
-							Main University Site
-						</a>
-					</div>
-				</div>
-			</div>
-
-			{/* Main Header */}
+			{/* Unified Primary Navigation Bar */}
 			<div className="max-w-7xl 2xl:max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-				<div className="flex justify-between items-center py-4">
+				<div className="flex justify-between items-center h-16 sm:h-[72px] gap-4">
+					{/* Compact Brand Lockup */}
+					<Link to="/" className="flex items-center gap-3 shrink-0 group">
+						<div className="h-11 px-2.5 rounded-xl border border-slate-200 bg-white flex items-center gap-2 shadow-2xs">
+							<TemariNetMark className="w-7 h-7 shrink-0" size={28} animated={true} />
+							<div className="h-5 w-px bg-slate-200"></div>
+							<img
+								src="/images/dblogo.png"
+								alt="Debre Berhan University Crest"
+								className="w-7 h-7 object-contain rounded-full shrink-0"
+							/>
+						</div>
+						<div>
+							<div className="flex items-center text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
+								<span className="text-[#0B2240]">Temari</span>
+								<span className="text-[#C8922B]">Net</span>
+							</div>
+							<p className="hidden sm:block text-[11px] text-slate-500 mt-0.5 font-medium tracking-wide">
+								Student Union &amp; Service Network
+							</p>
+						</div>
+					</Link>
+
 					{/* Desktop Navigation */}
-					<nav className="hidden xl:flex items-center gap-x-2.5 2xl:gap-x-4 text-xs 2xl:text-sm font-medium whitespace-nowrap">
+					<nav className={`${user ? "hidden xl:flex" : "hidden lg:flex"} items-center gap-x-5 text-sm font-semibold whitespace-nowrap`}>
 						{navigation.map((item) => (
 							<React.Fragment key={item.name}>
 								{item.href.includes("#") ? (
 									<a
 										href={item.href}
-										className="text-gray-700 hover:text-blue-600 font-medium transition-colors"
+										className="text-slate-700 hover:text-[#0B2240] transition-colors py-1"
 									>
 										{item.name}
 									</a>
 								) : (
 									<Link
 										to={item.href}
-										className="text-gray-700 hover:text-blue-600 font-medium transition-colors"
+										className={`transition-colors py-1 border-b-2 ${
+											location.pathname === item.href
+												? "text-[#0B2240] border-[#C8922B]"
+												: "text-slate-600 border-transparent hover:text-[#0B2240]"
+										}`}
 									>
 										{item.name}
 									</Link>
 								)}
-								{item.name === "Leadership" && (
-									<div className="relative group">
-										<button className="text-gray-700 hover:text-blue-600 font-medium transition-colors flex items-center gap-1">
-											Clubs <span className="text-xs">▼</span>
-										</button>
-										<div className="absolute top-full left-0 mt-2 w-64 bg-white border border-gray-100 rounded-xl shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 overflow-hidden max-h-96 overflow-y-auto">
-											<div className="py-2">
-												{clubsData.map(club => (
-													<button key={club.id} onClick={() => setSelectedClub(club)} className="w-full text-left block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 hover:text-blue-600">
-														{club.name}
-													</button>
-												))}
-											</div>
-										</div>
-									</div>
-								)}
 							</React.Fragment>
 						))}
-						
-						{/* ── Union & Leadership Dropdown — Hybrid Dynamic ── */}
+
+						{/* Union & Leadership Dropdown */}
 						{leadershipVisible && (
 							<div className="relative group">
-								<button className="text-gray-700 hover:text-blue-600 font-medium transition-colors flex items-center gap-1">
-									Union & Leadership <span className="text-xs">▼</span>
+								<button className="text-slate-600 hover:text-[#0B2240] font-semibold transition-colors flex items-center gap-1 py-1">
+									<span>Union &amp; Leadership</span>
+									<ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-[#0B2240]" />
 								</button>
-								<div className="absolute top-full left-0 mt-2 w-56 bg-white border border-gray-100 rounded-xl shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50">
+								<div className="absolute top-full left-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50">
 									<div className="py-2 max-h-80 overflow-y-auto">
 										{leadershipPages.map(page => (
 											<Link
 												key={page.href}
 												to={page.href}
-												className="block px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 font-medium transition-colors"
+												className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-[#0B2240] font-medium transition-colors"
 											>
 												{page.name}
 											</Link>
@@ -286,7 +258,7 @@ export function Header() {
 											<Link
 												key={dept._id}
 												to={`/leadership/${dept._id}`}
-												className="block px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 font-medium transition-colors"
+												className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-[#0B2240] font-medium transition-colors"
 											>
 												{dept.name}
 											</Link>
@@ -301,22 +273,26 @@ export function Header() {
 								<Link
 									key={item.name}
 									to={item.href}
-									className="text-gray-700 hover:text-blue-600 font-medium transition-colors relative"
+									className={`text-xs 2xl:text-sm font-medium transition-colors ${
+										location.pathname === item.href
+											? "text-[#0B2240] font-semibold"
+											: "text-slate-600 hover:text-[#0B2240]"
+									}`}
 								>
 									{item.name}
 								</Link>
 							))}
 					</nav>
 
-					{/* User Menu */}
-					<div className="flex items-center space-x-2 sm:space-x-3 flex-shrink-0">
+					{/* User / Guest Action Controls */}
+					<div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
 						{user ? (
-							<div className="flex items-center space-x-2 sm:space-x-3 flex-shrink-0">
-								<div className="flex items-center space-x-1.5 text-gray-700">
-									<User className="w-4 h-4 sm:w-5 sm:h-5 text-gray-600" />
+							<div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
+								<div className="flex items-center space-x-1.5 text-slate-700">
+									<User className="w-4 h-4 text-slate-600" />
 									<span className="hidden xl:inline text-xs sm:text-sm font-semibold">{user.name}</span>
 									{user.isAdmin && (
-										<span className="bg-blue-100 text-blue-800 text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-bold">
+										<span className="bg-slate-100 text-[#0B2240] text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-bold border border-slate-200">
 											Admin
 										</span>
 									)}
@@ -327,7 +303,7 @@ export function Header() {
 								user.role !== 'president' && (
 									<Link
 										to="/admin"
-										className="bg-blue-600 text-white px-2.5 py-1 rounded-lg text-xs hover:bg-blue-700 transition-colors whitespace-nowrap font-medium"
+										className="bg-[#0B2240] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#13345D] transition-colors whitespace-nowrap font-semibold"
 									>
 										Admin Panel
 									</Link>
@@ -351,9 +327,10 @@ export function Header() {
 								   user.role === 'president' && user.isAdmin !== true)) && (
 									<Link
 										to="/president"
-										className="bg-indigo-700 text-white px-2.5 py-1 rounded-lg text-xs hover:bg-indigo-800 transition-colors font-semibold shadow-sm whitespace-nowrap flex items-center gap-1"
+										className="bg-[#13345D] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#0B2240] transition-colors font-semibold shadow-xs whitespace-nowrap inline-flex items-center gap-1"
 									>
-										🏛️ President Page
+										<Landmark className="w-3.5 h-3.5" />
+										<span>President Page</span>
 									</Link>
 								)}
 
@@ -361,9 +338,9 @@ export function Header() {
 								<div className="relative" ref={notifRef}>
 									<button
 										onClick={() => setIsNotifOpen(!isNotifOpen)}
-										className="p-2 text-gray-700 hover:text-blue-600 rounded-full hover:bg-gray-100 transition-colors relative"
+										className="p-2 text-slate-700 hover:text-[#0B2240] rounded-full hover:bg-slate-100 transition-colors relative"
 									>
-										<Bell className="w-6 h-6" />
+										<Bell className="w-5 h-5" />
 										{totalNotifications > 0 && <NotificationBadge count={totalNotifications} />}
 									</button>
 									<NotificationDropdown
@@ -374,21 +351,28 @@ export function Header() {
 
 								<button
 									onClick={handleLogout}
-									className="flex items-center space-x-2 text-gray-700 hover:text-red-600"
+									className="flex items-center space-x-1.5 text-slate-600 hover:text-red-600 text-xs font-semibold"
 								>
-									<LogOut className="w-5 h-5" />
+									<LogOut className="w-4 h-4" />
 									<span className="hidden sm:inline">Logout</span>
 								</button>
 							</div>
 						) : (
-							// ✅ Hide the login button if already on /login
 							location.pathname !== "/login" && (
-								<Link
-									to="/login"
-									className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-								>
-									Login
-								</Link>
+								<div className="flex items-center gap-2.5">
+									<Link
+										to="/register"
+										className="hidden sm:inline-flex text-sm font-semibold text-[#0B2240] hover:text-[#C8922B] px-3 py-2 transition-colors"
+									>
+										Register
+									</Link>
+									<Link
+										to="/login"
+										className="bg-[#0B2240] text-white px-5 py-2 rounded-lg text-sm font-semibold hover:bg-[#13345D] border-b-2 border-[#C8922B] transition-colors"
+									>
+										Sign In
+									</Link>
+								</div>
 							)
 						)}
 
@@ -396,7 +380,7 @@ export function Header() {
 						<button
 							aria-label="Toggle menu"
 							onClick={() => setIsMenuOpen(!isMenuOpen)}
-							className="xl:hidden p-2 rounded-md text-gray-700 hover:text-blue-600 focus:outline-none"
+							className={`${user ? "xl:hidden" : "lg:hidden"} p-2 rounded-md text-slate-700 hover:text-[#0B2240] focus:outline-none`}
 						>
 							{isMenuOpen ? (
 								<X className="w-6 h-6" />
@@ -410,7 +394,7 @@ export function Header() {
 
 			{/* Mobile Navigation */}
 			{isMenuOpen && (
-				<div className="xl:hidden bg-white border-t border-gray-200 overflow-y-auto max-h-[80vh]">
+				<div className={`${user ? "xl:hidden" : "lg:hidden"} bg-white border-t border-slate-200 overflow-y-auto max-h-[80vh]`}>
 					<div className="px-4 py-2 space-y-1">
 						{navigation.map((item) => (
 							<React.Fragment key={item.name}>
@@ -501,10 +485,10 @@ export function Header() {
 						   user.role === 'president' && user.isAdmin !== true)) && (
 							<Link
 								to="/president"
-								className="block px-3 py-2 text-indigo-700 bg-indigo-50 font-bold hover:bg-indigo-100 rounded-md mt-2 flex items-center gap-1.5"
+								className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
 								onClick={() => setIsMenuOpen(false)}
 							>
-								🏛️ President Page
+								<Landmark className="w-4 h-4" /> President Page
 							</Link>
 						)}
 						{user &&
@@ -513,10 +497,10 @@ export function Header() {
 						user.role !== 'president' && (
 							<Link
 								to="/admin"
-								className="block px-3 py-2 text-blue-700 bg-blue-50 font-bold hover:bg-blue-100 rounded-md mt-2 flex items-center gap-1.5"
+								className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
 								onClick={() => setIsMenuOpen(false)}
 							>
-								⚙️ Admin Panel
+								<Settings className="w-4 h-4" /> Admin Panel
 							</Link>
 						)}
 						<a 

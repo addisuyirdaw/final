@@ -15,16 +15,33 @@ router.get('/', optionalAuth, async (req, res) => {
     const limit = parseInt(req.query.limit) || 10;
     const skip = (page - 1) * limit;
 
-    const { type, category, status, search, important } = req.query;
+    const { type, category, status, search, important, includeClubPosts, featuredOnly } = req.query;
 
     // Build query
     let query = {};
+    const andConditions = [];
 
     // Only show published posts to non-admin users
-    if (!req.user || !req.user.isAdmin) {
+    const isAdminCaller = Boolean(req.user && (req.user.isAdmin || ['admin', 'system_admin', 'council_president', 'council_secretary', 'clubs_coordinator', 'academic_affairs'].includes(req.user.role)));
+    if (!isAdminCaller) {
       query.status = 'published';
     } else if (status) {
       query.status = status;
+    }
+
+    if (featuredOnly === 'true') {
+      query.isFeaturedOnHome = true;
+      query.moderationStatus = 'approved';
+      query.status = 'published';
+    } else if (!(isAdminCaller && includeClubPosts === 'true')) {
+      // Keep university-level posts + explicitly approved featured club posts
+      andConditions.push({
+        $or: [
+          { club_id: null },
+          { club_id: { $exists: false } },
+          { isFeaturedOnHome: true, moderationStatus: 'approved', status: 'published' }
+        ]
+      });
     }
 
     if (type) query.type = type;
@@ -32,17 +49,24 @@ router.get('/', optionalAuth, async (req, res) => {
     if (important === 'true') query.important = true;
 
     if (search) {
-      query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { content: { $regex: search, $options: 'i' } }
-      ];
+      andConditions.push({
+        $or: [
+          { title: { $regex: search, $options: 'i' } },
+          { content: { $regex: search, $options: 'i' } }
+        ]
+      });
+    }
+
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
     }
 
     const posts = await Post.find(query)
       .populate('author', 'name email role')
+      .populate('club_id', 'name category campus logo')
       .populate('comments.user', 'name email')
       .populate('likes.user', 'name email')
-      .sort({ isPinned: -1, date: -1 })
+      .sort({ isPinned: -1, date: -1, publishedAt: -1 })
       .skip(skip)
       .limit(limit);
 
@@ -134,6 +158,110 @@ router.get('/stats/overview', protect, adminOnly, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Server error fetching post statistics'
+    });
+  }
+});
+
+// @desc    Get club posts moderation queue
+// @route   GET /api/posts/moderation/queue
+// @access  Private/Admin
+router.get('/moderation/queue', protect, adminOnly, async (req, res) => {
+  try {
+    const { status } = req.query;
+    const query = { club_id: { $ne: null } };
+
+    if (status && status !== 'all') {
+      if (['none', 'pending', 'approved', 'rejected'].includes(status)) {
+        query.moderationStatus = status;
+      }
+    }
+
+    const posts = await Post.find(query)
+      .populate('author', 'name email username role')
+      .populate('club_id', 'name category campus')
+      .populate('moderatedBy', 'name email')
+      .sort({ updatedAt: -1 })
+      .limit(100);
+
+    return res.json({
+      success: true,
+      count: posts.length,
+      posts
+    });
+  } catch (error) {
+    console.error('Moderation queue error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error fetching moderation queue'
+    });
+  }
+});
+
+// @desc    Moderate a club post (approve feature, reject feature, unfeature, unpublish, restore publish)
+// @route   PATCH /api/posts/:id/moderate
+// @access  Private/Admin
+router.patch('/:id/moderate', protect, adminOnly, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    const { action, note = '' } = req.body;
+    const validActions = ['approve_feature', 'reject_feature', 'unfeature', 'unpublish', 'restore_publish'];
+    if (!validActions.includes(action)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid moderation action'
+      });
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    const now = new Date();
+    post.moderatedBy = req.user._id;
+    post.moderatedAt = now;
+    post.moderationNote = String(note || '').trim();
+
+    if (action === 'approve_feature') {
+      post.status = 'published';
+      if (!post.publishedAt) post.publishedAt = now;
+      post.moderationStatus = 'approved';
+      post.isFeaturedOnHome = true;
+      post.featuredAt = now;
+    } else if (action === 'reject_feature') {
+      post.moderationStatus = 'rejected';
+      post.isFeaturedOnHome = false;
+    } else if (action === 'unfeature') {
+      post.moderationStatus = 'none';
+      post.isFeaturedOnHome = false;
+    } else if (action === 'unpublish') {
+      post.status = 'draft';
+      post.isFeaturedOnHome = false;
+      post.moderationStatus = 'rejected';
+    } else if (action === 'restore_publish') {
+      post.status = 'published';
+      if (!post.publishedAt) post.publishedAt = now;
+      post.moderationStatus = 'none';
+    }
+
+    await post.save();
+    await post.populate('author', 'name email username role');
+    await post.populate('club_id', 'name category campus');
+    await post.populate('moderatedBy', 'name email');
+
+    return res.json({
+      success: true,
+      message: 'Moderation decision applied',
+      post
+    });
+  } catch (error) {
+    console.error('Moderate post error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error applying moderation'
     });
   }
 });

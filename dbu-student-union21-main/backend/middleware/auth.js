@@ -453,6 +453,55 @@ const isPresidentOrElectoralAdmin = async (req, res, next) => {
 const presidentOnly = isPresidentOrElectoralAdmin;
 const committeeOrPresidentOnly = isPresidentOrElectoralAdmin;
 
+// Club Post Authorization: requires club leader or global admin
+const clubPostAuthorize = async (req, res, next) => {
+	try {
+		if (!req.user) {
+			return res.status(401).json({
+				success: false,
+				message: "Authentication required",
+			});
+		}
+
+		// Global club oversight admins can manage any club's posts
+		if (isGlobalClubOversight(req.user)) {
+			req.isClubLeader = true;
+			return next();
+		}
+
+		const Club = require("../models/Club");
+		const club = await Club.findById(req.params.clubId);
+
+		if (!club) {
+			return res.status(404).json({
+				success: false,
+				message: "Club not found"
+			});
+		}
+
+		// Check if user is a club leader
+		if (checkIsClubAuthorized(club, req.user)) {
+			req.isClubLeader = true;
+			return next();
+		}
+
+		// Log attempt to touch another club's posts
+		console.warn(`Unauthorized club post access attempt: User ${req.user._id} (${req.user.username}) attempted to modify posts for club ${req.params.clubId}`);
+
+		return res.status(403).json({
+			success: false,
+			message: "Access denied. Club leadership privileges required.",
+		});
+	} catch (error) {
+		console.error("Club post authorization check error:", error);
+		res.status(500).json({
+			success: false,
+			message: "Server error checking permissions",
+			error: error.message
+		});
+	}
+};
+
 module.exports = {
 	protect,
 	adminOnly,
@@ -465,6 +514,7 @@ module.exports = {
 	authorize,
 	optionalAuth,
 	clubLeader,
+	clubPostAuthorize,
 	isElevatedAdmin,
 	isSuperAdmin,
 	isCampusAdmin,

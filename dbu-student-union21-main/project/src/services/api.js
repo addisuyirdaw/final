@@ -32,6 +32,14 @@ export const API_ORIGIN = (
   .replace(/\/+$/, '')
   .replace(/\/api$/, '');
 
+export const resolveAssetUrl = (url) => {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return `${API_ORIGIN}${trimmed}`;
+  return `${API_ORIGIN}/${trimmed}`;
+};
+
 // Global Axios configuration and instance
 axios.defaults.headers.common['bypass-tunnel-reminder'] = 'true';
 axios.defaults.headers.common['Content-Type'] = 'application/json';
@@ -1275,6 +1283,104 @@ class ApiService {
   async acknowledgeAnnouncement(clubId, announcementId) {
     return this.request(`/clubs/${clubId}/announcements/${announcementId}/acknowledge`, {
       method: 'PATCH',
+    });
+  }
+
+  // ── Club Posts (Publishing System) ──────────────────────────────────────────
+
+  async createClubPost(clubId, postData) {
+    const isFormData = postData && typeof postData.append === 'function';
+    return this.request(`/clubs/${clubId}/posts`, {
+      method: 'POST',
+      body: isFormData ? postData : JSON.stringify(postData),
+    });
+  }
+
+  async getClubPosts(clubId, params = {}) {
+    const qs = new URLSearchParams(params).toString();
+    return this.request(`/clubs/${clubId}/posts${qs ? `?${qs}` : ''}`);
+  }
+
+  async editClubPost(clubId, postId, postData) {
+    const isFormData = postData && typeof postData.append === 'function';
+    return this.request(`/clubs/${clubId}/posts/${postId}`, {
+      method: 'PUT',
+      body: isFormData ? postData : JSON.stringify(postData),
+    });
+  }
+
+  async deleteClubPost(clubId, postId) {
+    return this.request(`/clubs/${clubId}/posts/${postId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async publishClubPost(clubId, postId) {
+    return this.request(`/clubs/${clubId}/posts/${postId}/publish`, {
+      method: 'PUT',
+    });
+  }
+
+  async unpublishClubPost(clubId, postId) {
+    return this.request(`/clubs/${clubId}/posts/${postId}/unpublish`, {
+      method: 'PUT',
+    });
+  }
+
+  async requestClubPostFeature(clubId, postId) {
+    return this.request(`/clubs/${clubId}/posts/${postId}/request-feature`, {
+      method: 'PUT',
+    });
+  }
+
+  // ── Carousel & Moderation ──────────────────────────────────────────────────
+
+  async getCarouselSlides() {
+    return this.request('/carousel/get');
+  }
+
+  async getAllCarouselSlides() {
+    return this.request('/carousel/all');
+  }
+
+  async createCarouselSlide(slideData) {
+    const isFormData = slideData && typeof slideData.append === 'function';
+    return this.request('/carousel/upload', {
+      method: 'POST',
+      body: isFormData ? slideData : JSON.stringify(slideData),
+    });
+  }
+
+  async updateCarouselSlide(id, slideData) {
+    const isFormData = slideData && typeof slideData.append === 'function';
+    return this.request(`/carousel/${id}`, {
+      method: 'PATCH',
+      body: isFormData ? slideData : JSON.stringify(slideData),
+    });
+  }
+
+  async reorderCarouselSlides(slideIds) {
+    return this.request('/carousel/reorder', {
+      method: 'PATCH',
+      body: JSON.stringify({ slideIds }),
+    });
+  }
+
+  async deleteCarouselSlide(id) {
+    return this.request(`/carousel/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getPostModerationQueue(status = 'all') {
+    const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request(`/posts/moderation/queue${qs}`);
+  }
+
+  async moderatePost(postId, action, note = '') {
+    return this.request(`/posts/${postId}/moderate`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action, note }),
     });
   }
 

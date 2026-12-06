@@ -213,6 +213,19 @@ app.use('/uploads', (req, res, next) => {
       return next();
     }
 
+    // 4b. /uploads/posts/:filename  →  Post.imageData
+    const postsMatch = cleanUrl.match(/^\/posts\/([^/]+)$/i);
+    if (postsMatch) {
+      const filename = path.basename(postsMatch[1]);
+      const filePath = path.join(uploadsPath, 'posts', filename);
+      const Post = require('./models/Post');
+      const postDoc = await Post.findOne({ image: { $regex: `${escapeRegex(filename)}$` } }).select('+imageData');
+      if (postDoc && postDoc.imageData) {
+        return healAndServe(filePath, Buffer.from(postDoc.imageData, 'base64'));
+      }
+      return next();
+    }
+
     // 5. /uploads/:filename (root — uploaded via /api/staff POST/PUT which copies here)
     const rootMatch = cleanUrl.match(/^\/([^/]+)$/i);
     if (rootMatch) {

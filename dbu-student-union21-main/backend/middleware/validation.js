@@ -128,6 +128,40 @@ const validatePost = [
   handleValidationErrors
 ];
 
+// Club post validation rules (excludes 'Directive' type for club posts)
+const validateClubPost = [
+  body('title')
+    .trim()
+    .notEmpty()
+    .withMessage('Title is required')
+    .isLength({ max: 200 })
+    .withMessage('Title cannot exceed 200 characters'),
+  body('content')
+    .trim()
+    .notEmpty()
+    .withMessage('Content is required'),
+  body('type')
+    .optional()
+    .isIn(['News', 'Event', 'Announcement'])
+    .withMessage('Invalid post type'),
+  body('status')
+    .optional()
+    .isIn(['draft', 'published'])
+    .withMessage('Invalid post status'),
+  body('description')
+    .optional()
+    .trim(),
+  body('imageUrl')
+    .optional()
+    .trim(),
+  body('eventDate')
+    .optional(),
+  body('location')
+    .optional()
+    .trim(),
+  handleValidationErrors
+];
+
 // Election validation rules
 const validateElection = [
   body('title')
@@ -206,6 +240,7 @@ module.exports = {
   validateComplaint,
   validateClub,
   validatePost,
+  validateClubPost,
   validateElection,
   validateCandidate,
   validateFeedback,

@@ -18,6 +18,9 @@ const Message = require('../models/Message');
 const MicroGrant = require('../models/MicroGrant');
 const Certificate = require('../models/Certificate');
 const crypto = require('crypto');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 const { sendRepresentativeAppointmentEmail, sendMemberApprovalEmail, sendRestrictionEmail, sendUnrestrictionEmail } = require('../utils/emailService');
 const {
@@ -2738,6 +2741,591 @@ router.post('/:id/toggle-certificates', protect, async (req, res) => {
   } catch (error) {
     console.error('Toggle certificates error:', error);
     res.status(500).json({ success: false, message: 'Server error toggling certificates' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────
+// CLUB POSTS (Publishing System)
+// ─────────────────────────────────────────────────────────────────────────────────
+
+const Post = require('../models/Post');
+const { validateClubPost } = require('../middleware/validation');
+const { clubPostAuthorize } = require('../middleware/auth');
+
+// Multer storage for club post images
+const postUploadsDir = path.join(__dirname, '../uploads/posts');
+if (!fs.existsSync(postUploadsDir)) {
+  fs.mkdirSync(postUploadsDir, { recursive: true });
+}
+
+const postStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, postUploadsDir),
+  filename: (req, file, cb) => {
+    const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    cb(null, `post-${unique}${path.extname(file.originalname)}`);
+  }
+});
+
+const postFileFilter = (req, file, cb) => {
+  const allowed = /jpeg|jpg|png|gif|webp/;
+  const ext = allowed.test(path.extname(file.originalname).toLowerCase());
+  const mime = allowed.test(file.mimetype);
+  if (ext && mime) return cb(null, true);
+  cb(new Error('Only image files (jpg, png, gif, webp) are allowed'));
+};
+
+const uploadPostImage = multer({
+  storage: postStorage,
+  fileFilter: postFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 } // 10MB
+});
+
+// Prevent non-global-admins from creating Directives or self-featuring on homepage
+const guardPrivilegedClubPostFields = (req, res, next) => {
+  if (!isGlobalClubOversight(req.user)) {
+    if (req.body?.type === 'Directive') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only university administrators can publish official Directives.'
+      });
+    }
+    if (req.body?.isFeaturedOnHome === true || req.body?.isFeaturedOnHome === 'true' || req.body?.moderationStatus === 'approved') {
+      return res.status(403).json({
+        success: false,
+        message: 'Club admins cannot self-approve homepage featuring.'
+      });
+    }
+  }
+  next();
+};
+
+// @desc    Create a new club post (draft or published)
+// @route   POST /api/clubs/:clubId/posts
+// @access  Private (Club Leader, Campus Admin, or Global Admin)
+router.post('/:clubId/posts', protect, clubPostAuthorize, uploadPostImage.single('image'), guardPrivilegedClubPostFields, validateClubPost, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    const {
+      title,
+      content,
+      type = 'Announcement',
+      description = '',
+      imageUrl,
+      eventDate,
+      location,
+      status,
+      requestHomepageFeature
+    } = req.body;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    let resolvedImage = imageUrl ? String(imageUrl).trim() : null;
+    let imageData;
+    let imageMimeType;
+    if (req.file) {
+      resolvedImage = `/uploads/posts/${req.file.filename}`;
+      try {
+        imageData = fs.readFileSync(req.file.path).toString('base64');
+        imageMimeType = req.file.mimetype;
+      } catch (e) {
+        console.error('Club post imageData read error:', e.message);
+      }
+    }
+
+    const resolvedStatus = status === 'published' ? 'published' : 'draft';
+    const wantFeature = requestHomepageFeature === true || requestHomepageFeature === 'true';
+
+    // Create post
+    const post = new Post({
+      title,
+      content,
+      description: String(description || '').trim(),
+      type,
+      club_id: clubId,
+      author: req.user._id,
+      status: resolvedStatus,
+      publishedAt: resolvedStatus === 'published' ? new Date() : null,
+      moderationStatus: resolvedStatus === 'published' && wantFeature ? 'pending' : 'none',
+      targetAudience: 'specific',
+      image: resolvedImage,
+      imageData,
+      imageMimeType,
+      location: location || null,
+      eventDate: eventDate || null,
+      category: 'Club Related'
+    });
+
+    await post.save();
+    await post.populate('author', 'name email username');
+
+    const safePost = post.toObject();
+    delete safePost.imageData;
+
+    res.status(201).json({
+      success: true,
+      message: resolvedStatus === 'published' ? 'Post published successfully' : 'Post created as draft',
+      post: safePost
+    });
+  } catch (error) {
+    console.error('Create club post error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error creating post',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Get club posts (with role-based visibility)
+// @route   GET /api/clubs/:clubId/posts
+// @access  Public (optional auth)
+router.get('/:clubId/posts', optionalAuth, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    // Build query
+    let query = { club_id: clubId };
+
+    // Check if user is club leader or global admin
+    const isLeader = req.user && checkIsClubAuthorized(club, req.user);
+
+    if (isLeader) {
+      // Club leaders see both draft and published posts
+      query.status = { $in: ['draft', 'published'] };
+    } else {
+      // Non-leaders see only published posts
+      query.status = 'published';
+    }
+
+    // Fetch posts with pagination
+    const posts = await Post.find(query)
+      .populate('author', 'name email username')
+      .sort({ publishedAt: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Get total count
+    const total = await Post.countDocuments(query);
+
+    res.json({
+      success: true,
+      count: posts.length,
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+      posts
+    });
+  } catch (error) {
+    console.error('Get club posts error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error fetching posts',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Get single club post (respecting role visibility)
+// @route   GET /api/clubs/:clubId/posts/:postId
+// @access  Public (optional auth)
+router.get('/:clubId/posts/:postId', optionalAuth, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(clubId) || !mongoose.Types.ObjectId.isValid(postId)) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({ success: false, message: 'Club not found' });
+    }
+
+    const post = await Post.findOne({ _id: postId, club_id: clubId })
+      .populate('author', 'name email username')
+      .lean();
+    if (!post) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    const isLeader = req.user && checkIsClubAuthorized(club, req.user);
+    if (!isLeader && post.status !== 'published') {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    return res.json({ success: true, post });
+  } catch (error) {
+    console.error('Get single club post error:', error);
+    return res.status(500).json({ success: false, message: 'Server error fetching post' });
+  }
+});
+
+// @desc    Edit a club post (draft or published)
+// @route   PUT /api/clubs/:clubId/posts/:postId
+// @access  Private (Post Author, Club Leader, Campus Admin, or Global Admin)
+router.put('/:clubId/posts/:postId', protect, clubPostAuthorize, uploadPostImage.single('image'), guardPrivilegedClubPostFields, validateClubPost, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+    const { title, content, type, description, imageUrl, eventDate, location, removeImage } = req.body;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    // Verify post exists and belongs to this club
+    const post = await Post.findById(postId);
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: 'Post not found'
+      });
+    }
+
+    if (post.club_id.toString() !== clubId) {
+      console.warn(`Cross-club post access attempt: User ${req.user._id} attempted to edit post ${postId} from different club`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Post does not belong to this club.'
+      });
+    }
+
+    // Verify authorship, same-club leadership, or global admin
+    const isAuthor = post.author.toString() === req.user._id.toString();
+    const isGlobalAdmin = isGlobalClubOversight(req.user);
+    const isClubLeader = checkIsClubAuthorized(club, req.user);
+
+    if (!isAuthor && !isGlobalAdmin && !isClubLeader) {
+      console.warn(`Post edit unauthorized: User ${req.user._id} attempted to edit post by ${post.author}`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only edit posts for your own club.'
+      });
+    }
+
+    // Update allowed fields (never overwrite club_id)
+    if (title !== undefined) post.title = title;
+    if (content !== undefined) post.content = content;
+    if (description !== undefined) post.description = String(description).trim();
+    if (type) post.type = type;
+
+    if (req.file) {
+      post.image = `/uploads/posts/${req.file.filename}`;
+      try {
+        post.imageData = fs.readFileSync(req.file.path).toString('base64');
+        post.imageMimeType = req.file.mimetype;
+      } catch (e) {
+        console.error('Club post image update error:', e.message);
+      }
+    } else if (removeImage === true || removeImage === 'true') {
+      post.image = null;
+      post.imageData = undefined;
+      post.imageMimeType = undefined;
+    } else if (imageUrl !== undefined) {
+      post.image = String(imageUrl).trim() || null;
+    }
+
+    if (location !== undefined) post.location = location || null;
+    if (eventDate !== undefined) post.eventDate = eventDate || null;
+
+    await post.save();
+    await post.populate('author', 'name email username');
+
+    const safePost = post.toObject();
+    delete safePost.imageData;
+
+    res.json({
+      success: true,
+      message: 'Post updated',
+      post: safePost
+    });
+  } catch (error) {
+    console.error('Update club post error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error updating post',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Delete a club post
+// @route   DELETE /api/clubs/:clubId/posts/:postId
+// @access  Private (Post Author or Global Admin)
+router.delete('/:clubId/posts/:postId', protect, clubPostAuthorize, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    // Verify post exists and belongs to this club
+    const post = await Post.findById(postId);
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: 'Post not found'
+      });
+    }
+
+    if (post.club_id.toString() !== clubId) {
+      console.warn(`Cross-club post delete attempt: User ${req.user._id} attempted to delete post ${postId} from different club`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Post does not belong to this club.'
+      });
+    }
+
+    // Verify authorship or global admin
+    const isAuthor = post.author.toString() === req.user._id.toString();
+    const isGlobalAdmin = isGlobalClubOversight(req.user);
+
+    if (!isAuthor && !isGlobalAdmin) {
+      console.warn(`Post delete unauthorized: User ${req.user._id} attempted to delete post by ${post.author}`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only delete your own posts.'
+      });
+    }
+
+    await Post.deleteOne({ _id: postId });
+
+    res.status(204).send();
+  } catch (error) {
+    console.error('Delete club post error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error deleting post',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Publish a club post (draft → published)
+// @route   PUT /api/clubs/:clubId/posts/:postId/publish
+// @access  Private (Post Author or Global Admin)
+router.put('/:clubId/posts/:postId/publish', protect, clubPostAuthorize, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    // Verify post exists and belongs to this club
+    const post = await Post.findById(postId);
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: 'Post not found'
+      });
+    }
+
+    if (post.club_id.toString() !== clubId) {
+      console.warn(`Cross-club post publish attempt: User ${req.user._id} attempted to publish post ${postId} from different club`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Post does not belong to this club.'
+      });
+    }
+
+    // Verify authorship or global admin
+    const isAuthor = post.author.toString() === req.user._id.toString();
+    const isGlobalAdmin = isGlobalClubOversight(req.user);
+
+    if (!isAuthor && !isGlobalAdmin) {
+      console.warn(`Post publish unauthorized: User ${req.user._id} attempted to publish post by ${post.author}`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only publish your own posts.'
+      });
+    }
+
+    // Check if already published
+    if (post.status === 'published') {
+      return res.status(409).json({
+        success: false,
+        message: 'Post is already published'
+      });
+    }
+
+    // Publish
+    post.status = 'published';
+    post.publishedAt = new Date();
+
+    await post.save();
+    await post.populate('author', 'name email username');
+
+    res.json({
+      success: true,
+      message: 'Post published',
+      post
+    });
+  } catch (error) {
+    console.error('Publish club post error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error publishing post',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Unpublish a club post (published → draft)
+// @route   PUT /api/clubs/:clubId/posts/:postId/unpublish
+// @access  Private (Post Author, Club Leader, or Global Admin)
+router.put('/:clubId/posts/:postId/unpublish', protect, clubPostAuthorize, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+
+    // Verify club exists
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({
+        success: false,
+        message: 'Club not found'
+      });
+    }
+
+    // Verify post exists and belongs to this club
+    const post = await Post.findById(postId);
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: 'Post not found'
+      });
+    }
+
+    if (post.club_id.toString() !== clubId) {
+      console.warn(`Cross-club post unpublish attempt: User ${req.user._id} attempted to unpublish post ${postId} from different club`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Post does not belong to this club.'
+      });
+    }
+
+    // Verify authorship or global admin (club leaders can unpublish for moderation)
+    const isAuthor = post.author.toString() === req.user._id.toString();
+    const isGlobalAdmin = isGlobalClubOversight(req.user);
+    const isClubLeader = checkIsClubAuthorized(club, req.user);
+
+    if (!isAuthor && !isGlobalAdmin && !isClubLeader) {
+      console.warn(`Post unpublish unauthorized: User ${req.user._id} attempted to unpublish post by ${post.author}`);
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only unpublish your own posts.'
+      });
+    }
+
+    // Check if already draft
+    if (post.status === 'draft') {
+      return res.status(409).json({
+        success: false,
+        message: 'Post is already draft'
+      });
+    }
+
+    // Unpublish
+    post.status = 'draft';
+    post.publishedAt = null;
+    post.isFeaturedOnHome = false;
+    if (post.moderationStatus === 'pending' || post.moderationStatus === 'approved') {
+      post.moderationStatus = 'none';
+    }
+
+    await post.save();
+    await post.populate('author', 'name email username');
+
+    res.json({
+      success: true,
+      message: 'Post unpublished',
+      post
+    });
+  } catch (error) {
+    console.error('Unpublish club post error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error unpublishing post',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// @desc    Request university moderation / homepage feature for a club post
+// @route   PUT /api/clubs/:clubId/posts/:postId/request-feature
+// @access  Private (Post Author, Club Leader, Campus Admin, or Global Admin)
+router.put('/:clubId/posts/:postId/request-feature', protect, clubPostAuthorize, async (req, res) => {
+  try {
+    const { clubId, postId } = req.params;
+    const club = await Club.findById(clubId);
+    if (!club) {
+      return res.status(404).json({ success: false, message: 'Club not found' });
+    }
+
+    const post = await Post.findById(postId);
+    if (!post) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    if (!post.club_id || post.club_id.toString() !== clubId) {
+      return res.status(403).json({ success: false, message: 'Access denied. Post does not belong to this club.' });
+    }
+
+    if (post.status !== 'published') {
+      return res.status(400).json({ success: false, message: 'Publish the post before requesting homepage feature.' });
+    }
+
+    if (post.isFeaturedOnHome && post.moderationStatus === 'approved') {
+      return res.status(409).json({ success: false, message: 'Post is already featured on the homepage.' });
+    }
+
+    post.moderationStatus = 'pending';
+    post.moderationNote = '';
+    await post.save();
+    await post.populate('author', 'name email username');
+
+    res.json({
+      success: true,
+      message: 'Submitted for university homepage featuring review.',
+      post
+    });
+  } catch (error) {
+    console.error('Request club post feature error:', error);
+    res.status(500).json({ success: false, message: 'Server error submitting feature request' });
   }
 });
 

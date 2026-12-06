@@ -32,6 +32,7 @@ import { ManageProjectsSection } from "./ManageProjectsSection";
 import { ManageReportsSection } from "./ManageReportsSection";
 import { ManageLeadershipSection } from "./ManageLeadershipSection";
 import { ManageRenewalSection } from "./ManageRenewalSection";
+import { ClubPublishing } from "../Publishing/ClubPublishing";
 
 const SECTIONS = [
   { id: "overview", label: "Overview & Settings", icon: Settings },
@@ -39,6 +40,7 @@ const SECTIONS = [
   { id: "announcements", label: "Announcements", icon: Megaphone },
   { id: "events", label: "Events & Attendance", icon: Calendar },
   { id: "projects", label: "Projects", icon: BookOpen },
+  { id: "posts", label: "Posts & Publishing", icon: FileText },
   { id: "reports", label: "Reports & Proposals", icon: FileText },
   { id: "leadership", label: "Leadership & Handover", icon: Shield },
   { id: "renewal", label: "Annual Renewal", icon: CheckCircle2 }
@@ -189,6 +191,8 @@ export function ClubManagePage() {
         );
       case "projects":
         return <ManageProjectsSection club={club} />;
+      case "posts":
+        return <ClubPublishing clubId={clubId} />;
       case "reports":
         return <ManageReportsSection club={club} currentUser={user} />;
       case "leadership":

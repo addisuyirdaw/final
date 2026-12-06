@@ -35,12 +35,12 @@ const upload = multer({
 });
 
 // @route  GET /api/carousel/get
-// @desc   Fetch all active carousel slides (public) — newest uploads first
+// @desc   Fetch all active carousel slides (public) — ordered first, then newest
 router.get('/get', async (req, res) => {
   try {
     const slides = await Carousel.find({ isActive: true })
-      .sort({ createdAt: -1 })
-      .select('imageUrl caption order createdAt');
+      .sort({ order: 1, createdAt: -1 })
+      .select('imageUrl title description caption ctaText ctaUrl tag order isActive createdAt');
 
     res.json({ success: true, slides });
   } catch (err) {
@@ -64,61 +64,163 @@ router.get('/all', protect, adminOnly, async (req, res) => {
 });
 
 // @route  POST /api/carousel/upload
-// @desc   Upload a new carousel image (admin only)
+// @desc   Upload a new carousel slide (admin only)
 router.post('/upload', protect, adminOnly, upload.single('image'), async (req, res) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({ success: false, message: 'No image file provided' });
+    const {
+      title = '',
+      description = '',
+      caption = '',
+      ctaText = '',
+      ctaUrl = '',
+      tag = '',
+      order,
+      isActive,
+      imageUrl: bodyImageUrl
+    } = req.body;
+
+    if (!req.file && !bodyImageUrl) {
+      return res.status(400).json({ success: false, message: 'No image file or URL provided' });
     }
 
-    const { caption = '' } = req.body;
+    let imageUrl = bodyImageUrl ? String(bodyImageUrl).trim() : '';
+    let fileData;
+    let fileName;
+    let fileMimeType;
 
-    // Build public URL served via /uploads static route
-    const imageUrl = `/uploads/carousel/${req.file.filename}`;
+    if (req.file) {
+      imageUrl = `/uploads/carousel/${req.file.filename}`;
+      try {
+        const buf = fs.readFileSync(req.file.path);
+        fileData = buf.toString('base64');
+        fileName = req.file.originalname;
+        fileMimeType = req.file.mimetype;
+      } catch (e) {
+        console.error('Carousel upload: fileData read error', e.message);
+      }
+    }
 
-    // Read and store base64 backup in MongoDB for self-healing
-    let fileData, fileName, fileMimeType;
-    try {
-      const buf = fs.readFileSync(req.file.path);
-      fileData = buf.toString('base64');
-      fileName = req.file.originalname;
-      fileMimeType = req.file.mimetype;
-    } catch (e) { console.error('Carousel upload: fileData read error', e.message); }
+    let resolvedOrder = 0;
+    if (order !== undefined && order !== '' && !Number.isNaN(Number(order))) {
+      resolvedOrder = parseInt(order, 10);
+    } else {
+      const lastSlide = await Carousel.findOne().sort({ order: -1 }).select('order').lean();
+      resolvedOrder = lastSlide ? (Number(lastSlide.order) || 0) + 1 : 0;
+    }
 
-    // order = 0 ensures this new slide sorts to the top (newest-first by createdAt)
+    const activeFlag = isActive === undefined ? true : (isActive === true || isActive === 'true');
+
     const slide = await Carousel.create({
       imageUrl,
       fileData,
       fileName,
       fileMimeType,
-      caption: caption.trim(),
-      order: 0,
+      title: String(title || '').trim(),
+      description: String(description || '').trim(),
+      caption: String(caption || '').trim(),
+      ctaText: String(ctaText || '').trim(),
+      ctaUrl: String(ctaUrl || '').trim(),
+      tag: String(tag || '').trim(),
+      order: resolvedOrder,
+      isActive: activeFlag,
       uploadedBy: req.user._id
     });
 
-    res.status(201).json({ success: true, message: 'Image uploaded successfully', slide });
+    res.status(201).json({ success: true, message: 'Slide created successfully', slide });
   } catch (err) {
     console.error('Carousel upload error:', err);
     res.status(500).json({ success: false, message: err.message || 'Upload failed' });
   }
 });
 
-// @route  PATCH /api/carousel/:id
-// @desc   Update caption / order / isActive (admin only)
-router.patch('/:id', protect, adminOnly, async (req, res) => {
+// @route  PATCH /api/carousel/reorder
+// @desc   Persist ordered slide IDs or explicit { id, order } array (admin only)
+router.patch('/reorder', protect, adminOnly, async (req, res) => {
   try {
-    const { caption, order, isActive } = req.body;
+    const { slideIds, orders } = req.body;
+    const ops = [];
+
+    if (Array.isArray(slideIds) && slideIds.length > 0) {
+      slideIds.forEach((id, index) => {
+        if (id) {
+          ops.push({
+            updateOne: {
+              filter: { _id: id },
+              update: { $set: { order: index } }
+            }
+          });
+        }
+      });
+    } else if (Array.isArray(orders) && orders.length > 0) {
+      orders.forEach((item, index) => {
+        if (item && item.id) {
+          const parsed = Number(item.order);
+          ops.push({
+            updateOne: {
+              filter: { _id: item.id },
+              update: { $set: { order: Number.isNaN(parsed) ? index : parsed } }
+            }
+          });
+        }
+      });
+    } else {
+      return res.status(400).json({ success: false, message: 'slideIds or orders array is required' });
+    }
+
+    if (ops.length > 0) {
+      await Carousel.bulkWrite(ops);
+    }
+
+    const slides = await Carousel.find()
+      .sort({ order: 1, createdAt: -1 })
+      .populate('uploadedBy', 'name email');
+
+    res.json({ success: true, slides });
+  } catch (err) {
+    console.error('Carousel reorder error:', err);
+    res.status(500).json({ success: false, message: 'Failed to reorder slides' });
+  }
+});
+
+// @route  PATCH /api/carousel/:id
+// @desc   Update slide metadata, image, order, or isActive (admin only)
+router.patch('/:id', protect, adminOnly, upload.single('image'), async (req, res) => {
+  try {
+    const { title, description, caption, ctaText, ctaUrl, tag, order, isActive, imageUrl } = req.body;
     const update = {};
-    if (caption !== undefined) update.caption = caption;
-    if (order !== undefined) update.order = parseInt(order);
-    if (isActive !== undefined) update.isActive = isActive;
+    if (title !== undefined) update.title = String(title).trim();
+    if (description !== undefined) update.description = String(description).trim();
+    if (caption !== undefined) update.caption = String(caption).trim();
+    if (ctaText !== undefined) update.ctaText = String(ctaText).trim();
+    if (ctaUrl !== undefined) update.ctaUrl = String(ctaUrl).trim();
+    if (tag !== undefined) update.tag = String(tag).trim();
+    if (order !== undefined && order !== '' && !Number.isNaN(Number(order))) {
+      update.order = parseInt(order, 10);
+    }
+    if (isActive !== undefined) {
+      update.isActive = isActive === true || isActive === 'true';
+    }
+    if (req.file) {
+      update.imageUrl = `/uploads/carousel/${req.file.filename}`;
+      try {
+        const buf = fs.readFileSync(req.file.path);
+        update.fileData = buf.toString('base64');
+        update.fileName = req.file.originalname;
+        update.fileMimeType = req.file.mimetype;
+      } catch (e) {
+        console.error('Carousel update: fileData read error', e.message);
+      }
+    } else if (imageUrl !== undefined && String(imageUrl).trim()) {
+      update.imageUrl = String(imageUrl).trim();
+    }
 
     const slide = await Carousel.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!slide) return res.status(404).json({ success: false, message: 'Slide not found' });
 
     res.json({ success: true, slide });
   } catch (err) {
-    res.status(500).json({ success: false, message: 'Server error' });
+    console.error('Carousel update error:', err);
+    res.status(500).json({ success: false, message: err.message || 'Server error' });
   }
 });
 

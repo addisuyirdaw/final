@@ -2,8 +2,25 @@ import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "../../contexts/AuthContext";
 import { useNotifications } from "../../contexts/NotificationContext";
-import { Trash2, Plus, Calendar, MapPin, Clock, Eye, Heart, MessageCircle, Edit } from "lucide-react";
-import { apiService } from "../../services/api";
+import {
+  Plus,
+  Calendar,
+  MapPin,
+  Clock,
+  Eye,
+  Heart,
+  MessageCircle,
+  Newspaper,
+  Megaphone,
+  Inbox,
+  AlertTriangle,
+  ShieldCheck,
+  Star,
+  CheckCircle,
+  XCircle,
+  EyeOff,
+} from "lucide-react";
+import { apiService, resolveAssetUrl } from "../../services/api";
 import toast from "react-hot-toast";
 
 // Strip technical system account names from public display
@@ -20,9 +37,18 @@ export function Latest() {
   const isAcademicAdmin = user?.role === 'academic_affairs';
   const isSpecialAdmin = isClubAdmin || isAcademicAdmin;
   const canManagePostsArr = (user?.isAdmin || user?.role === 'president' || isSpecialAdmin);
+  const canModerateClubPosts = Boolean(
+    user?.isAdmin ||
+      ['admin', 'system_admin', 'council_president', 'council_secretary', 'clubs_coordinator', 'academic_affairs'].includes(
+        user?.role
+      )
+  );
   const { markAsSeen } = useNotifications();
   const [activeTab, setActiveTab] = useState("News");
   const [posts, setPosts] = useState([]);
+  const [moderationQueue, setModerationQueue] = useState([]);
+  const [moderationLoading, setModerationLoading] = useState(false);
+  const [moderationFilter, setModerationFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingPost, setEditingPost] = useState(null);
@@ -43,7 +69,42 @@ export function Latest() {
   useEffect(() => {
     fetchPosts();
     markAsSeen('posts');
-  }, []);
+    if (canModerateClubPosts) {
+      fetchModerationQueue();
+    }
+  }, [canModerateClubPosts]);
+
+  const fetchModerationQueue = async () => {
+    try {
+      setModerationLoading(true);
+      const res = await apiService.getPostModerationQueue("all");
+      if (res.success && Array.isArray(res.posts)) {
+        setModerationQueue(res.posts);
+      }
+    } catch (error) {
+      console.error("Failed to fetch moderation queue:", error);
+    } finally {
+      setModerationLoading(false);
+    }
+  };
+
+  const handleModeratePost = async (postId, action) => {
+    let note = "";
+    if (action === "reject_feature" || action === "unpublish") {
+      const promptValue = window.prompt("Optional moderation note for the club admin:", "");
+      if (promptValue === null) return;
+      note = promptValue;
+    }
+    try {
+      const res = await apiService.moderatePost(postId, action, note);
+      if (res.success) {
+        toast.success(res.message || "Moderation decision applied");
+        await Promise.all([fetchModerationQueue(), fetchPosts()]);
+      }
+    } catch (error) {
+      toast.error(error.message || "Failed to moderate post");
+    }
+  };
 
   const fetchPosts = async () => {
     try {
@@ -196,40 +257,193 @@ export function Latest() {
   return (
     <div className="min-h-screen bg-gradient-to-b from-blue-50 to-gray-100">
       {/* Header */}
-      <section className="bg-gradient-to-r from-blue-600 to-blue-800 text-white py-20">
+      <section className="bg-[#0B2240] text-white py-14 border-b-4 border-[#C8922B]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8 }}
-            className="text-center">
-            <h1 className="text-4xl md:text-6xl font-bold mb-6">Latest Updates</h1>
-            <p className="text-xl md:text-2xl text-blue-100 max-w-4xl mx-auto">
-              Stay updated with the latest news, events, and announcements from
-              the Student Union of Debre Berhan University
+          <div className="text-center">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#E3B34C] mb-2">
+              Debre Berhan University Student Union
             </p>
-          </motion.div>
+            <h1 className="text-3xl md:text-5xl font-bold mb-3">Latest Updates & Events</h1>
+            <p className="text-base md:text-lg text-slate-300 max-w-3xl mx-auto">
+              Official campus news, upcoming events, announcements, and featured club highlights.
+            </p>
+          </div>
         </div>
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           {/* Tabs Navigation */}
-          <div className="flex border-b">
+          <div className="flex flex-wrap border-b border-slate-200">
             {["News", "Event", "Announcement"].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`px-6 py-4 font-medium text-lg flex-1 text-center transition-colors ${activeTab === tab
-                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50"
-                  : "text-gray-600 hover:bg-gray-50"
+                className={`px-6 py-4 font-semibold text-sm sm:text-base flex-1 flex items-center justify-center gap-2 transition-colors ${activeTab === tab
+                  ? "text-[#0B2240] border-b-2 border-[#C8922B] bg-slate-50"
+                  : "text-slate-600 hover:bg-slate-50"
                   }`}>
-                {tab === "News" && "📰"} {tab === "Event" && "📅"} {tab === "Announcement" && "📢"} {tab}
+                {tab === "News" && <Newspaper className="w-4 h-4" />}
+                {tab === "Event" && <Calendar className="w-4 h-4" />}
+                {tab === "Announcement" && <Megaphone className="w-4 h-4" />}
+                <span>{tab}</span>
               </button>
             ))}
+            {canModerateClubPosts && (
+              <button
+                onClick={() => setActiveTab("Moderation")}
+                className={`px-6 py-4 font-semibold text-sm sm:text-base flex-1 flex items-center justify-center gap-2 transition-colors ${activeTab === "Moderation"
+                  ? "text-[#0B2240] border-b-2 border-[#C8922B] bg-slate-50"
+                  : "text-slate-600 hover:bg-slate-50"
+                  }`}>
+                <ShieldCheck className="w-4 h-4" />
+                <span>Club Moderation</span>
+                {moderationQueue.filter((p) => p.moderationStatus === "pending").length > 0 && (
+                  <span className="px-2 py-0.5 text-xs rounded-full bg-[#C8922B] text-white">
+                    {moderationQueue.filter((p) => p.moderationStatus === "pending").length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           <div className="p-6">
+            {activeTab === "Moderation" && canModerateClubPosts ? (
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-bold text-[#0B2240]">Club Post Moderation Queue</h2>
+                    <p className="text-sm text-slate-600">
+                      Approve featured club stories for the public homepage, reject requests, or unpublish policy violations.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: "all", label: "All Club Posts" },
+                      { id: "pending", label: "Pending Requests" },
+                      { id: "approved", label: "Featured" },
+                      { id: "rejected", label: "Rejected" },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setModerationFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                          moderationFilter === f.id
+                            ? "bg-[#0B2240] text-white border-[#0B2240]"
+                            : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {moderationLoading ? (
+                  <div className="py-10 text-center text-sm text-slate-500">Loading moderation queue...</div>
+                ) : (
+                  <div className="space-y-4">
+                    {moderationQueue
+                      .filter((p) => moderationFilter === "all" || p.moderationStatus === moderationFilter)
+                      .map((post) => (
+                        <div
+                          key={post._id}
+                          className="border border-slate-200 rounded-xl p-5 bg-white flex flex-col md:flex-row gap-4 justify-between"
+                        >
+                          <div className="space-y-2 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2.5 py-0.5 rounded bg-[#0B2240] text-white text-xs font-semibold">
+                                {post.club_id?.name || "Club"}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-medium">
+                                {post.type}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-xs font-semibold border ${
+                                  post.status === "published"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {post.status}
+                              </span>
+                              {post.isFeaturedOnHome && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
+                                  <Star className="w-3 h-3" /> Featured on Homepage
+                                </span>
+                              )}
+                              {post.moderationStatus === "pending" && (
+                                <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-xs font-semibold">
+                                  Pending Review
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-lg font-bold text-slate-900">{post.title}</h3>
+                            <p className="text-sm text-slate-600 line-clamp-2">{post.description || post.content}</p>
+                            <p className="text-xs text-slate-400">
+                              Author: {post.author?.name || "Club Admin"} ({post.author?.username || ""})
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap md:flex-col gap-2 shrink-0 justify-start">
+                            {!post.isFeaturedOnHome && (
+                              <button
+                                type="button"
+                                onClick={() => handleModeratePost(post._id, "approve_feature")}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                              >
+                                <CheckCircle className="w-3.5 h-3.5" /> Feature on Home
+                              </button>
+                            )}
+                            {post.isFeaturedOnHome && (
+                              <button
+                                type="button"
+                                onClick={() => handleModeratePost(post._id, "unfeature")}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold"
+                              >
+                                <EyeOff className="w-3.5 h-3.5" /> Remove Feature
+                              </button>
+                            )}
+                            {post.moderationStatus === "pending" && (
+                              <button
+                                type="button"
+                                onClick={() => handleModeratePost(post._id, "reject_feature")}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold"
+                              >
+                                <XCircle className="w-3.5 h-3.5" /> Reject Feature
+                              </button>
+                            )}
+                            {post.status === "published" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleModeratePost(post._id, "unpublish")}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold"
+                              >
+                                Unpublish
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleModeratePost(post._id, "restore_publish")}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold"
+                              >
+                                Restore Published
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    {moderationQueue.filter((p) => moderationFilter === "all" || p.moderationStatus === moderationFilter).length === 0 && (
+                      <div className="py-12 text-center border border-dashed border-slate-300 rounded-xl text-sm text-slate-500">
+                        No club posts match this moderation filter.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+            <>
             {/* Admin Create/Edit Post Section */}
             {canManagePostsArr && (
               <div className="mb-8 bg-gray-50 rounded-xl p-6">
@@ -502,19 +716,21 @@ export function Latest() {
                     />
                   ))
                 ) : (
-                  <div className="bg-blue-50 rounded-xl p-8 text-center">
-                    <div className="text-4xl text-blue-500 mb-4">📥</div>
-                    <h3 className="text-xl font-semibold text-gray-700">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-10 text-center">
+                    <Inbox className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="text-lg font-semibold text-slate-800">
                       No {activeTab.toLowerCase()} posts yet
                     </h3>
-                    <p className="text-gray-600 mt-2">
-                      {activeTab === "News" && "Be the first to share campus news!"}
+                    <p className="text-sm text-slate-600 mt-1">
+                      {activeTab === "News" && "Check back soon for campus news updates."}
                       {activeTab === "Event" && "No upcoming events scheduled yet."}
                       {activeTab === "Announcement" && "No announcements at this time."}
                     </p>
                   </div>
                 )}
               </div>
+            )}
+            </>
             )}
           </div>
         </div>
@@ -541,9 +757,9 @@ function PostCard({ post, onEdit, onDelete, onLike, canEdit, canDelete, user }) 
         }`}>
 
       {post.image && (
-        <div className="w-full h-48 overflow-hidden">
+        <div className="w-full h-48 overflow-hidden bg-slate-100">
           <img
-            src={post.image}
+            src={resolveAssetUrl(post.image)}
             alt={post.title}
             className="w-full h-full object-cover"
             onError={(e) => {
@@ -554,30 +770,36 @@ function PostCard({ post, onEdit, onDelete, onLike, canEdit, canDelete, user }) 
       )}
 
       <div className="p-6">
-        <div className="flex justify-between items-start mb-4">
-          <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap justify-between items-start gap-2 mb-4">
+          <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${post.type === "News"
-                ? "bg-blue-100 text-blue-800"
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${post.type === "News"
+                ? "bg-sky-100 text-[#0B2240]"
                 : post.type === "Event"
-                  ? "bg-green-100 text-green-800"
-                  : "bg-yellow-100 text-yellow-800"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-amber-100 text-amber-800"
                 }`}>
-              {post.type === "News" && "📰"}
-              {post.type === "Event" && "📅"}
-              {post.type === "Announcement" && "📢"}
-              <span className="ml-1">{post.type}</span>
+              {post.type === "News" && <Newspaper className="w-3.5 h-3.5" />}
+              {post.type === "Event" && <Calendar className="w-3.5 h-3.5" />}
+              {post.type === "Announcement" && <Megaphone className="w-3.5 h-3.5" />}
+              <span>{post.type}</span>
             </span>
 
+            {post.club_id && typeof post.club_id === 'object' && post.club_id.name && (
+              <span className="inline-flex items-center px-2.5 py-1 bg-[#0B2240] text-white rounded-full text-xs font-semibold">
+                {post.club_id.name}
+              </span>
+            )}
+
             {post.category && (
-              <span className="inline-flex items-center px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs">
+              <span className="inline-flex items-center px-2 py-1 bg-slate-100 text-slate-700 rounded-full text-xs">
                 {post.category}
               </span>
             )}
 
             {post.important && (
-              <span className="inline-flex items-center px-2 py-1 bg-red-100 text-red-800 rounded-full text-xs">
-                ⚠️ Important
+              <span className="inline-flex items-center gap-1 px-2 py-1 bg-red-100 text-red-800 rounded-full text-xs font-medium">
+                <AlertTriangle className="w-3 h-3" /> Important
               </span>
             )}
           </div>
