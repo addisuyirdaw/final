@@ -44,6 +44,26 @@ test("starts autoplay without interaction at 3.5 seconds", () => {
   assert.equal(activeSlide, 1);
 });
 
+test("autoplay advances through all 14 slides and wraps to the first", () => {
+  const timers = createScheduler();
+  let activeSlide = 0;
+
+  startHeroCarouselAutoplay({
+    slideCount: 14,
+    isAutoPlaying: true,
+    isHovered: false,
+    onAdvance: () => {
+      activeSlide = getNextHeroSlideIndex(activeSlide, 14);
+    },
+    ...timers,
+  });
+
+  for (let expectedSlide = 1; expectedSlide <= 14; expectedSlide += 1) {
+    timers.scheduled[0].callback();
+    assert.equal(activeSlide, expectedSlide % 14);
+  }
+});
+
 test("manual navigation does not stop autoplay and next/previous wrap", () => {
   const timers = createScheduler();
   let activeSlide = 0;
@@ -118,19 +138,22 @@ test("hover pauses autoplay and mouse leave starts a fresh interval", () => {
   assert.equal(timers.scheduled[0].interval, HERO_CAROUSEL_INTERVAL_MS);
 });
 
-test("reduced motion, empty slides, and single slides do not schedule autoplay", () => {
+test("reduced motion keeps autoplay while empty and single-slide carousels stay idle", () => {
   const timers = createScheduler();
   const options = {
     isAutoPlaying: true,
     isHovered: false,
-    prefersReducedMotion: false,
     onAdvance: () => {},
     ...timers,
   };
+
   startHeroCarouselAutoplay({ ...options, slideCount: 2, prefersReducedMotion: true });
+  assert.equal(timers.scheduled.length, 1);
+  assert.equal(timers.scheduled[0].interval, HERO_CAROUSEL_INTERVAL_MS);
+
   startHeroCarouselAutoplay({ ...options, slideCount: 0 });
   startHeroCarouselAutoplay({ ...options, slideCount: 1 });
-  assert.equal(timers.scheduled.length, 0);
+  assert.equal(timers.scheduled.length, 1);
   assert.equal(getNextHeroSlideIndex(0, 0), 0);
   assert.equal(getPreviousHeroSlideIndex(0, 0), 0);
 });
