@@ -1,29 +1,33 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Eraser, PenLine } from "lucide-react";
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { Eraser } from "lucide-react";
 import { canvasToPngBlob } from "./signatureCanvas";
 
 const CANVAS_WIDTH = 560;
 const CANVAS_HEIGHT = 160;
 
-export default function SignaturePad({
+const SignaturePad = forwardRef(function SignaturePad({
   disabled = false,
-  onClear,
-  onUseDrawing,
+  onDrawingStart,
   resetKey,
-}) {
+}, ref) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
+  const hasDrawingRef = useRef(false);
   const [hasDrawing, setHasDrawing] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     context?.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     drawingRef.current = false;
+    hasDrawingRef.current = false;
     setHasDrawing(false);
-    setError("");
   }, [resetKey]);
 
   const pointFor = (event, canvas) => {
@@ -43,6 +47,8 @@ export default function SignaturePad({
 
     const point = pointFor(event, canvas);
     drawingRef.current = true;
+    if (!hasDrawingRef.current) onDrawingStart?.();
+    hasDrawingRef.current = true;
     canvas.setPointerCapture(event.pointerId);
     context.beginPath();
     context.arc(point.x, point.y, 1.2, 0, Math.PI * 2);
@@ -55,7 +61,6 @@ export default function SignaturePad({
     context.lineJoin = "round";
     context.strokeStyle = "#111827";
     setHasDrawing(true);
-    setError("");
   };
 
   const handlePointerMove = (event) => {
@@ -83,30 +88,21 @@ export default function SignaturePad({
     const context = canvas?.getContext("2d");
     context?.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     drawingRef.current = false;
+    hasDrawingRef.current = false;
     setHasDrawing(false);
-    setError("");
-    onClear?.();
   };
 
-  const useDrawing = async () => {
-    if (!hasDrawing || exporting) return;
-    setExporting(true);
-    setError("");
-    try {
-      const blob = await canvasToPngBlob(canvasRef.current);
-      onUseDrawing(blob);
-    } catch (exportError) {
-      setError(exportError.message || "Could not use this signature drawing.");
-    } finally {
-      setExporting(false);
-    }
-  };
+  useImperativeHandle(ref, () => ({
+    clear: clearDrawing,
+    getDrawing: () =>
+      hasDrawingRef.current ? canvasToPngBlob(canvasRef.current) : Promise.resolve(null),
+  }), []);
 
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium text-gray-700">Draw authorized signature</p>
       <p className="text-xs text-gray-500">
-        Sign with a mouse, touchscreen, or stylus. Only record a signature you are authorized to use.
+        Sign with a mouse, touchscreen, or stylus. Your drawing is included when you save. Only record a signature you are authorized to use.
       </p>
       <canvas
         ref={canvasRef}
@@ -119,27 +115,22 @@ export default function SignaturePad({
         onPointerCancel={handlePointerEnd}
         className="h-32 w-full touch-none rounded-lg border border-dashed border-gray-300 bg-white"
       />
-      {error && <p className="text-xs text-red-700">{error}</p>}
+      {hasDrawing && (
+        <p className="text-xs text-green-700">Drawing ready; it will be saved with this signatory.</p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={clearDrawing}
-          disabled={disabled || exporting}
+          disabled={disabled}
           className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
           <Eraser className="h-4 w-4" />
           Clear drawing
         </button>
-        <button
-          type="button"
-          onClick={useDrawing}
-          disabled={disabled || !hasDrawing || exporting}
-          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <PenLine className="h-4 w-4" />
-          {exporting ? "Preparing..." : "Use this drawing"}
-        </button>
       </div>
     </div>
   );
-}
+});
+
+export default SignaturePad;
