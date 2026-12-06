@@ -20,6 +20,7 @@ const staffMembers = [
     name: "Ato Giziew Fetene",
     title: "Dean of Student Affairs",
     pageGroup: "student_services",
+    priority: 1,
     department: "Office of the Dean",
     background: "DBU graduate and long-serving student affairs leader with a strong focus on student wellbeing, inclusion, and campus service quality.",
     responsibility: "Oversees student welfare, guidance coordination, club development, complaint response systems, and branch-level service performance across the university.",
