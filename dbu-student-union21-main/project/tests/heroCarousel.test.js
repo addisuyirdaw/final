@@ -44,6 +44,26 @@ test("starts autoplay without interaction at 3.5 seconds", () => {
   assert.equal(activeSlide, 1);
 });
 
+test("autoplay advances through all 14 slides and wraps to the first", () => {
+  const timers = createScheduler();
+  let activeSlide = 0;
+
+  startHeroCarouselAutoplay({
+    slideCount: 14,
+    isAutoPlaying: true,
+    isHovered: false,
+    onAdvance: () => {
+      activeSlide = getNextHeroSlideIndex(activeSlide, 14);
+    },
+    ...timers,
+  });
+
+  for (let expectedSlide = 1; expectedSlide <= 14; expectedSlide += 1) {
+    timers.scheduled[0].callback();
+    assert.equal(activeSlide, expectedSlide % 14);
+  }
+});
+
 test("manual navigation does not stop autoplay and next/previous wrap", () => {
   const timers = createScheduler();
   let activeSlide = 0;
