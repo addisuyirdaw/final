@@ -28,25 +28,17 @@ export function CertificateTemplate({ data = {}, onDispose }) {
     };
   }, []);
 
-  const certificate_id = data.certificate_id;
-  const certificateNumber = data.certificateNumber || data.certificate_id || "DBU-SS-2026-000001";
+  const certificateNumber = data.certificateNumber || data.certificate_id || "";
   const verification_url = data.verification_url;
-  const verifyCode = data.verification_code || "A7QK-91LP-X32M";
+  const verifyCode = data.verification_code || "";
 
-  // Always ensure verifyUrl contains /verify/<certificateNumber>
-  let verifyUrl = getPublicVerificationUrl(certificateNumber);
+  let verifyUrl = certificateNumber ? getPublicVerificationUrl(certificateNumber) : "";
   if (verification_url && verification_url.includes("/verify/") && !verification_url.includes("localhost") && !verification_url.includes("127.0.0.1")) {
     verifyUrl = verification_url;
   }
+  const hasRegisteredCertificate = Boolean(certificateNumber && verifyCode && verifyUrl);
 
   // Debug logs requested for QR tracing
-  console.log("=== CERTIFICATE QR DEBUG LOGS ===");
-  console.log("certificate_id:", certificate_id);
-  console.log("certificateNumber:", certificateNumber);
-  console.log("verification_url:", verification_url);
-  console.log("verifyUrl:", verifyUrl);
-  console.log("=================================");
-
   // Name transliteration dictionary & fallback helper to ensure Amharic side ALWAYS displays Amharic Fidel
   const nameDictionary = {
     kefyalew: 'ከፍያለው',
@@ -145,8 +137,8 @@ export function CertificateTemplate({ data = {}, onDispose }) {
 
   // Merge default values mapping to the requested schema
   const certData = {
-    certificate_id: certificateNumber,
-    verification_code: verifyCode,
+    certificate_id: certificateNumber || "PREVIEW — NOT REGISTERED",
+    verification_code: verifyCode || "NOT ISSUED",
     verification_url: verifyUrl,
     recipient_name_en: recipientEn,
     recipient_name_am: recipientAm,
@@ -178,8 +170,8 @@ export function CertificateTemplate({ data = {}, onDispose }) {
     }
   };
 
-  const today = new Date();
-  const dateString = `${today.getDate()}/${String(today.getMonth() + 1).padStart(2, "0")}/${today.getFullYear()} G.C`;
+  const issueDate = data.issue_date ? new Date(data.issue_date) : new Date();
+  const dateString = `${issueDate.getDate()}/${String(issueDate.getMonth() + 1).padStart(2, "0")}/${issueDate.getFullYear()} G.C`;
 
   // Helper functions to clean honorific prefixes like "Ato" or "አቶ"
   const cleanNameEn = (name) => {
@@ -230,8 +222,10 @@ export function CertificateTemplate({ data = {}, onDispose }) {
             <Award className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="font-bold text-slate-100">Certificate Digital Preview</h3>
-            <p className="text-xs text-slate-400"> Bilingually formatted &bull; Reusable DBU Template</p>
+            <h3 className="font-bold text-slate-100">
+              {data.isSample || !hasRegisteredCertificate ? "Certificate preview — not registered" : "Official registered certificate"}
+            </h3>
+            <p className="text-xs text-slate-400">Bilingually formatted · DBU Student Union</p>
           </div>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -450,12 +444,14 @@ export function CertificateTemplate({ data = {}, onDispose }) {
 
               {/* Bottom Right QR Code Positioned in standard official corner */}
               <div className="absolute bottom-[30px] right-[10px] z-30 flex flex-col items-center p-1.5 bg-white border border-gray-300 rounded shadow-sm">
-                <QRCode
-                  value={certData.verification_url}
-                  size={80}
-                  level="H"
-                />
-                <span className="text-[5.5px] font-sans font-bold text-gray-600 mt-0.5 tracking-tighter">SCAN TO VERIFY</span>
+                {certData.verification_url && certData.verification_code ? (
+                  <>
+                    <QRCode value={certData.verification_url} size={80} level="H" />
+                    <span className="text-[5.5px] font-sans font-bold text-gray-600 mt-0.5 tracking-tighter">SCAN TO VERIFY</span>
+                  </>
+                ) : (
+                  <span className="max-w-[80px] text-center text-[8px] font-bold text-rose-700">NOT REGISTERED</span>
+                )}
               </div>
 
             </div>

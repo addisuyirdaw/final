@@ -224,11 +224,10 @@ export function Header() {
 								) : (
 									<Link
 										to={item.href}
-										className={`transition-colors py-1 border-b-2 ${
-											location.pathname === item.href
-												? "text-[#0B2240] border-[#C8922B]"
-												: "text-slate-600 border-transparent hover:text-[#0B2240]"
-										}`}
+										className={`transition-colors py-1 border-b-2 ${location.pathname === item.href
+											? "text-[#0B2240] border-[#C8922B]"
+											: "text-slate-600 border-transparent hover:text-[#0B2240]"
+											}`}
 									>
 										{item.name}
 									</Link>
@@ -273,11 +272,10 @@ export function Header() {
 								<Link
 									key={item.name}
 									to={item.href}
-									className={`text-xs 2xl:text-sm font-medium transition-colors ${
-										location.pathname === item.href
-											? "text-[#0B2240] font-semibold"
-											: "text-slate-600 hover:text-[#0B2240]"
-									}`}
+									className={`text-xs 2xl:text-sm font-medium transition-colors ${location.pathname === item.href
+										? "text-[#0B2240] font-semibold"
+										: "text-slate-600 hover:text-[#0B2240]"
+										}`}
 								>
 									{item.name}
 								</Link>
@@ -298,41 +296,41 @@ export function Header() {
 									)}
 								</div>
 								{user &&
-								(user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true || user.role === 'clubs_coordinator') &&
-								user.username !== 'dbu10101020' &&
-								user.role !== 'president' && (
-									<Link
-										to="/admin"
-										className="bg-[#0B2240] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#13345D] transition-colors whitespace-nowrap font-semibold"
-									>
-										Admin Panel
-									</Link>
-								)}
+									(user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true || user.role === 'clubs_coordinator') &&
+									user.username !== 'dbu10101020' &&
+									user.role !== 'president' && (
+										<Link
+											to="/admin"
+											className="bg-[#0B2240] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#13345D] transition-colors whitespace-nowrap font-semibold"
+										>
+											Admin Panel
+										</Link>
+									)}
 								{user &&
-								(['dbu10101020', 'dbu10101030'].includes((user.studentId || user.username || '').toLowerCase().trim()) ||
-								 user.role === 'electoral_admin' ||
-								 user.role === 'asmerach_committee') &&
-								!(user.role === 'club_admin' ||
-								  user.role === 'clubs_coordinator' ||
-								  user.role === 'club_coordinator' ||
-								  user.role === 'club_leader' ||
-								  user.role === 'CLUB_ADMIN' ||
-								  user.role === 'clubAdmin' ||
-								  user.role === 'CLUB_REP' ||
-								  user.role === 'club_rep' ||
-								  Boolean(user.clubId) ||
-								  Boolean(user.club) ||
-								  user.username === 'dbu10101040' ||
-								  ((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
-								   user.role === 'president' && user.isAdmin !== true)) && (
-									<Link
-										to="/president"
-										className="bg-[#13345D] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#0B2240] transition-colors font-semibold shadow-xs whitespace-nowrap inline-flex items-center gap-1"
-									>
-										<Landmark className="w-3.5 h-3.5" />
-										<span>President Page</span>
-									</Link>
-								)}
+									(['dbu10101020', 'dbu10101030'].includes((user.studentId || user.username || '').toLowerCase().trim()) ||
+										user.role === 'electoral_admin' ||
+										user.role === 'asmerach_committee') &&
+									!(user.role === 'club_admin' ||
+										user.role === 'clubs_coordinator' ||
+										user.role === 'club_coordinator' ||
+										user.role === 'club_leader' ||
+										user.role === 'CLUB_ADMIN' ||
+										user.role === 'clubAdmin' ||
+										user.role === 'CLUB_REP' ||
+										user.role === 'club_rep' ||
+										Boolean(user.clubId) ||
+										Boolean(user.club) ||
+										user.username === 'dbu10101040' ||
+										((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
+											user.role === 'president' && user.isAdmin !== true)) && (
+										<Link
+											to="/president"
+											className="bg-[#13345D] text-white px-3 py-1.5 rounded-lg text-xs hover:bg-[#0B2240] transition-colors font-semibold shadow-xs whitespace-nowrap inline-flex items-center gap-1"
+										>
+											<Landmark className="w-3.5 h-3.5" />
+											<span>President Page</span>
+										</Link>
+									)}
 
 								{/* Notification Bell */}
 								<div className="relative" ref={notifRef}>
@@ -467,46 +465,46 @@ export function Header() {
 								</Link>
 							))}
 						{user &&
-						(['dbu10101020', 'dbu10101030'].includes((user.studentId || user.username || '').toLowerCase().trim()) ||
-						 user.role === 'electoral_admin' ||
-						 user.role === 'asmerach_committee') &&
-						!(user.role === 'club_admin' ||
-						  user.role === 'clubs_coordinator' ||
-						  user.role === 'club_coordinator' ||
-						  user.role === 'club_leader' ||
-						  user.role === 'CLUB_ADMIN' ||
-						  user.role === 'clubAdmin' ||
-						  user.role === 'CLUB_REP' ||
-						  user.role === 'club_rep' ||
-						  Boolean(user.clubId) ||
-						  Boolean(user.club) ||
-						  user.username === 'dbu10101040' ||
-						  ((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
-						   user.role === 'president' && user.isAdmin !== true)) && (
-							<Link
-								to="/president"
-								className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
-								onClick={() => setIsMenuOpen(false)}
-							>
-								<Landmark className="w-4 h-4" /> President Page
-							</Link>
-						)}
+							(['dbu10101020', 'dbu10101030'].includes((user.studentId || user.username || '').toLowerCase().trim()) ||
+								user.role === 'electoral_admin' ||
+								user.role === 'asmerach_committee') &&
+							!(user.role === 'club_admin' ||
+								user.role === 'clubs_coordinator' ||
+								user.role === 'club_coordinator' ||
+								user.role === 'club_leader' ||
+								user.role === 'CLUB_ADMIN' ||
+								user.role === 'clubAdmin' ||
+								user.role === 'CLUB_REP' ||
+								user.role === 'club_rep' ||
+								Boolean(user.clubId) ||
+								Boolean(user.club) ||
+								user.username === 'dbu10101040' ||
+								((user.studentId || user.username || '').toLowerCase().trim() !== 'dbu10101020' &&
+									user.role === 'president' && user.isAdmin !== true)) && (
+								<Link
+									to="/president"
+									className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
+									onClick={() => setIsMenuOpen(false)}
+								>
+									<Landmark className="w-4 h-4" /> President Page
+								</Link>
+							)}
 						{user &&
-						(user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true || user.role === 'clubs_coordinator') &&
-						user.username !== 'dbu10101020' &&
-						user.role !== 'president' && (
-							<Link
-								to="/admin"
-								className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
-								onClick={() => setIsMenuOpen(false)}
-							>
-								<Settings className="w-4 h-4" /> Admin Panel
-							</Link>
-						)}
-						<a 
-							href="https://www.dbu.edu.et/" 
-							target="_blank" 
-							rel="noreferrer" 
+							(user.role === 'admin' || user.role === 'system_admin' || user.isAdmin === true || user.role === 'clubs_coordinator') &&
+							user.username !== 'dbu10101020' &&
+							user.role !== 'president' && (
+								<Link
+									to="/admin"
+									className="block px-3 py-2 text-[#0B2240] bg-slate-100 font-bold hover:bg-slate-200 rounded-md mt-2 flex items-center gap-1.5"
+									onClick={() => setIsMenuOpen(false)}
+								>
+									<Settings className="w-4 h-4" /> Admin Panel
+								</Link>
+							)}
+						<a
+							href="https://www.dbu.edu.et/"
+							target="_blank"
+							rel="noreferrer"
 							className="block px-3 py-2 text-blue-700 font-medium hover:bg-gray-50 rounded-md"
 							onClick={() => setIsMenuOpen(false)}
 						>

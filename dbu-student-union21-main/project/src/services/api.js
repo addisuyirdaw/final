@@ -1085,10 +1085,15 @@ class ApiService {
     return this.request(`/clubs/${clubId}/certificate/verify${query}`);
   }
 
-  async toggleCertificateDownload(clubId) {
+  async toggleCertificateDownload(clubId, enabled) {
     return this.request(`/clubs/${clubId}/toggle-certificates`, {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify(typeof enabled === 'boolean' ? { enabled } : {})
     });
+  }
+
+  async setClubCertificateIssuanceEnabled(clubId, enabled) {
+    return this.toggleCertificateDownload(clubId, enabled);
   }
 
   // ── Global Admin Template Repository ──────────────────────────────────────
@@ -1251,6 +1256,11 @@ class ApiService {
   /** Get all certificates for a specific student (own or admin) */
   async getStudentCertificates(studentId) {
     return this.request(`/certificates/student/${studentId}`);
+  }
+
+  /** Get certificate records for a club the current user is authorized to manage */
+  async getClubCertificates(clubId) {
+    return this.request(`/certificates/club/${clubId}`);
   }
 
   // ── Club Announcements ────────────────────────────────────────────────────

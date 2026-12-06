@@ -3,11 +3,11 @@ const router = express.Router();
 const crypto = require('crypto');
 const ClubProposal = require('../models/ClubProposal');
 const Club = require('../models/Club');
-const User = require('../models/User');
+const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 const {
   protect,
+  studentOnly,
   clubAdminOnly,
-  optionalAuth,
   isCampusAdmin,
   isCampusMatch,
   buildCampusFilterQuery
@@ -45,27 +45,23 @@ async function generateUniqueReferenceId() {
 
 // @desc    Submit a new student club proposal
 // @route   POST /api/club-proposals
-// @access  Public (optionalAuth attaches logged-in user if token present)
-router.post('/', optionalAuth, async (req, res) => {
+// @access  Private / Student
+router.post('/', protect, studentOnly, async (req, res) => {
   try {
-    const { proposer, proposedClub, foundingTeam } = req.body;
+    const { proposedClub, foundingTeam } = req.body;
+    const submittedContact = req.body.proposer || {};
 
-    // Validate Proposer Information
-    if (!proposer) {
-      return res.status(400).json({ success: false, message: 'Proposer information is required' });
-    }
-
-    const fullName = (proposer.fullName || '').trim();
-    const studentId = (proposer.studentId || '').trim();
-    const department = (proposer.department || '').trim();
-    const year = (proposer.year || '').trim();
-    const phone = (proposer.phone || '').trim();
-    const email = (proposer.email || '').trim().toLowerCase();
+    const fullName = String(req.user.name || '').trim();
+    const studentId = String(req.user.username || '').trim();
+    const department = String(req.user.department || '').trim();
+    const year = String(req.user.year || '').trim();
+    const phone = String(req.user.phoneNumber || req.user.phone || submittedContact.phone || '').trim();
+    const email = String(req.user.email || submittedContact.email || '').trim().toLowerCase();
 
     if (!fullName || !studentId || !department || !year || !phone || !email) {
       return res.status(400).json({
         success: false,
-        message: 'All proposer details (Full Name, Student ID, Department, Year, Phone, and Email) are required'
+        message: 'Complete your student profile and provide a contact phone number and email before submitting a proposal.'
       });
     }
 
@@ -75,7 +71,19 @@ router.post('/', optionalAuth, async (req, res) => {
     }
 
     const clubName = (proposedClub.name || '').trim();
-    const category = (proposedClub.category || 'Academic').trim();
+    const rawCategory = proposedClub.category;
+    const category =
+      rawCategory === undefined || rawCategory === null || rawCategory === ''
+        ? 'Academic'
+        : typeof rawCategory === 'string'
+          ? rawCategory.trim()
+          : '';
+    if (!CLUB_CATEGORIES.includes(category)) {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported club category. Choose one of: ${CLUB_CATEGORIES.join(', ')}.`
+      });
+    }
     const campus = (proposedClub.campus || 'Main Campus').trim();
     const shortDescription = (proposedClub.shortDescription || '').trim();
     const rationale = (proposedClub.rationale || '').trim();
@@ -132,19 +140,6 @@ router.post('/', optionalAuth, async (req, res) => {
       });
     }
 
-    // Link user if authenticated or lookup by studentId
-    let linkedUserId = req.user ? req.user._id : null;
-    if (!linkedUserId && studentId) {
-      try {
-        const matchedUser = await User.findOne({ username: new RegExp(`^${studentId}$`, 'i') });
-        if (matchedUser) {
-          linkedUserId = matchedUser._id;
-        }
-      } catch (uErr) {
-        // Non-blocking
-      }
-    }
-
     // Generate reference ID
     const referenceId = await generateUniqueReferenceId();
 
@@ -157,7 +152,7 @@ router.post('/', optionalAuth, async (req, res) => {
         year,
         phone,
         email,
-        user: linkedUserId
+        user: req.user._id
       },
       proposedClub: {
         name: clubName,
@@ -550,7 +545,17 @@ router.post('/:id/create-club', protect, clubAdminOnly, async (req, res) => {
     }
 
     const clubName = (req.body.name || proposal.proposedClub.name).trim();
-    const category = (req.body.category || proposal.proposedClub.category).trim();
+    const rawCategory =
+      req.body.category === undefined
+        ? proposal.proposedClub.category
+        : req.body.category;
+    const category = typeof rawCategory === 'string' ? rawCategory.trim() : '';
+    if (!CLUB_CATEGORIES.includes(category)) {
+      return res.status(400).json({
+        success: false,
+        message: 'This proposal has an unsupported legacy category. Select a supported category to create the club; the historical proposal category will remain unchanged.'
+      });
+    }
     const description = (req.body.description || proposal.proposedClub.shortDescription).trim();
 
     // Check if a club with this name already exists in active clubs

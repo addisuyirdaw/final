@@ -72,7 +72,7 @@ const MANAGED_CAMPUSES = [
 ];
 
 const CAMPUS_ALIAS_MAP = {
-	"Main Campus": ["Main Campus"],
+	"Main Campus": ["Main Campus", "Main"],
 	"Asrat Woldeyes Health Science Campus": [
 		"Asrat Woldeyes Health Science Campus",
 		"Asrat Woldeyes Tena Campus",
@@ -149,6 +149,7 @@ const ELEVATED_CLUB_OVERSIGHT_ROLES = [
 const isSuperAdmin = (user) =>
 	Boolean(
 		user &&
+			user.role !== "campus_admin" &&
 			(user.role === "system_admin" ||
 				user.role === "admin" ||
 				user.isAdmin === true ||
@@ -159,8 +160,7 @@ const isCampusAdmin = (user) =>
 	Boolean(
 		user &&
 			user.role === "campus_admin" &&
-			user.isAdmin !== true &&
-			normalizeCampus(user.managedCampus)
+			MANAGED_CAMPUSES.includes(normalizeCampus(user.managedCampus))
 	);
 
 const isGlobalClubOversight = (user) =>
@@ -171,7 +171,11 @@ const isGlobalClubOversight = (user) =>
 	);
 
 const isElevatedAdmin = (user) =>
-	Boolean(user && (user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role)));
+	Boolean(
+		user &&
+			user.role !== "campus_admin" &&
+			(user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role))
+	);
 
 const checkIsClubAuthorized = (club, user) => {
 	if (!user || !club) return false;
@@ -194,6 +198,14 @@ const checkIsClubAuthorized = (club, user) => {
 
 	return false;
 };
+
+const isAssignedClubManager = (club, user) =>
+	Boolean(
+		club &&
+			user &&
+			["club_admin", "club_leader", "club_coordinator"].includes(user.role) &&
+			String(user.clubId || "") === String(club._id)
+	);
 
 const adminOnly = (req, res, next) => {
 	if (!req.user) {
@@ -227,10 +239,10 @@ const clubAdminOnly = (req, res, next) => {
 	}
 
 	if (req.user.role === "campus_admin") {
-		if (!normalizeCampus(req.user.managedCampus)) {
+		if (!isCampusAdmin(req.user)) {
 			return res.status(403).json({
 				success: false,
-				message: "Campus Admin account does not have an assigned campus.",
+				message: "Campus Admin account does not have a valid assigned campus.",
 			});
 		}
 		req.campusScope = buildCampusFilterQuery(req.user.managedCampus);
@@ -262,6 +274,7 @@ const systemAdminOnly = (req, res, next) => {
 const superAdminOnly = (req, res, next) => {
 	if (
 		req.user &&
+		req.user.role !== 'campus_admin' &&
 		(req.user.role === 'system_admin' ||
 			req.user.role === 'admin' ||
 			req.user.isAdmin === true ||
@@ -286,7 +299,7 @@ const authorize = (...roles) => {
 			});
 		}
 
-		const isPrivileged = req.user.isAdmin === true ||
+		const isPrivileged = (req.user.role !== "campus_admin" && req.user.isAdmin === true) ||
 			['admin', 'council_president', 'system_admin'].includes(req.user.role);
 
 		if (!roles.includes(req.user.role) && !isPrivileged) {
@@ -298,6 +311,24 @@ const authorize = (...roles) => {
 
 		next();
 	};
+};
+
+const studentOnly = (req, res, next) => {
+	if (!req.user) {
+		return res.status(401).json({
+			success: false,
+			message: "Not authorized",
+		});
+	}
+
+	if (req.user.role !== "student" || req.user.isAdmin === true) {
+		return res.status(403).json({
+			success: false,
+			message: "Only student accounts can submit club registrations.",
+		});
+	}
+
+	return next();
 };
 
 // Optional authentication - doesn't fail if no token
@@ -512,6 +543,7 @@ module.exports = {
 	systemAdminOnly,
 	superAdminOnly,
 	authorize,
+	studentOnly,
 	optionalAuth,
 	clubLeader,
 	clubPostAuthorize,
@@ -520,6 +552,7 @@ module.exports = {
 	isCampusAdmin,
 	isGlobalClubOversight,
 	checkIsClubAuthorized,
+	isAssignedClubManager,
 	MANAGED_CAMPUSES,
 	normalizeCampus,
 	getCampusAliases,

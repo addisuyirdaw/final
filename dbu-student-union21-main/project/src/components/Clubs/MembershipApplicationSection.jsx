@@ -164,7 +164,8 @@ export function MembershipApplicationSection({
         !knowledge.trim() ||
         !expectations.trim() ||
         !contribution.trim() ||
-        interestedAreas.length === 0
+        interestedAreas.length === 0 ||
+        (volunteerExperience === "Yes" && !volunteerDetails.trim())
       ) {
         setErrorMsg("Please complete all required Rotaract application questions.");
         return;

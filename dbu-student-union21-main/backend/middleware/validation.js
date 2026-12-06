@@ -1,4 +1,5 @@
 const { body, validationResult } = require('express-validator');
+const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 
 // Unified password policy
 const PASSWORD_POLICY = {
@@ -100,7 +101,7 @@ const validateClub = [
     .notEmpty()
     .withMessage('Club description is required'),
   body('category')
-    .isIn(['Academic', 'Sports', 'Cultural', 'Technology', 'Service', 'Arts', 'Religious', 'Professional', 'Social', 'Other'])
+    .isIn(CLUB_CATEGORIES)
     .withMessage('Please select a valid club category'),
   handleValidationErrors
 ];

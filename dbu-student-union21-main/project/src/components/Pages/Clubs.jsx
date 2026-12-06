@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import { Users, Calendar, Award, Search, Filter, Plus, MapPin, Mail, Phone, Globe, Trash2, Edit, FileText, CheckCircle, XCircle, AlertCircle, AlertTriangle, Loader, MoreVertical, UserMinus, Download, Upload, BookOpen, X, DollarSign, Sparkles, Send, ExternalLink } from "lucide-react";
@@ -22,6 +22,7 @@ import { ProposalStatusLookupModal } from "../ClubProposals/ProposalStatusLookup
 import { AdminClubProposalsModal } from "../ClubProposals/AdminClubProposalsModal";
 import { ClubDirectory } from "../Clubs/ClubDirectory";
 import {
+  CLUB_CATEGORIES,
   CLUB_CAMPUSES,
   isAuthorizedClubManager,
   isCampusAdminUser
@@ -1978,7 +1979,7 @@ const FALLBACK_DBU_CLUBS = [
 ];
 
 export function Clubs() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const isAcademicAdmin = user?.role === 'academic_affairs';
   const isCampusAdmin = isCampusAdminUser(user);
@@ -1997,6 +1998,7 @@ export function Clubs() {
   const [directoryError, setDirectoryError] = useState(null);
   const [showNewClubForm, setShowNewClubForm] = useState(false);
   const [activeCertificateData, setActiveCertificateData] = useState(null);
+  const certificateIssuanceInProgress = useRef(false);
   const [missingAmharicNamePrompt, setMissingAmharicNamePrompt] = useState(null);
   const [missingAmharicNameInput, setMissingAmharicNameInput] = useState("");
   const [missingAmharicNameLoading, setMissingAmharicNameLoading] = useState(false);
@@ -2546,7 +2548,6 @@ export function Clubs() {
     const userId = (customData && customData.userId) ? customData.userId : (user?._id || user?.id || "");
     const isRep = data.isRepresentative || data.role === 'president';
     const isSample = !!data.isSample;
-    const userSuffix = userId && userId.length >= 18 ? userId.substring(18) : "ADMIN";
 
     // ── Dynamic Signatories from Live Backend Data ──────────────────────────
     const presidentOfficer = suOfficers.find(o => o.priority === 1) ||
@@ -2754,11 +2755,18 @@ export function Clubs() {
 
     // ── Persist to database (idempotent — returns existing if already issued) ──
     // For sample/preview certificates we skip the DB call
-    let certNumber   = `DBU-${selectedClubDetails?._id || data.clubId || 'REP'}-${userSuffix}`;
+    let certNumber   = '';
     let verifyCode   = '';
     let verifyUrl    = '';
+    let certificateIssueDate = '';
 
     if (!isSample) {
+      if (certificateIssuanceInProgress.current) {
+        toast.error('Certificate registration is already in progress. Please wait.');
+        return;
+      }
+
+      certificateIssuanceInProgress.current = true;
       const issueToast = toast.loading('Registering certificate in official database...');
       try {
         const issueRes = await apiService.issueCertificate({
@@ -2781,22 +2789,45 @@ export function Clubs() {
         });
         toast.dismiss(issueToast);
 
-        if (issueRes?.success && issueRes?.certificate) {
-          certNumber = issueRes.certificate.certificateNumber;
-          verifyCode = issueRes.certificate.verificationCode;
+        const issuedCertificate = issueRes?.certificate;
+        const issuedCertificateNumber =
+          typeof issuedCertificate?.certificateNumber === 'string'
+            ? issuedCertificate.certificateNumber.trim()
+            : '';
+        const issuedVerificationCode =
+          typeof issuedCertificate?.verificationCode === 'string'
+            ? issuedCertificate.verificationCode.trim()
+            : '';
+
+        if (
+          issueRes?.success &&
+          issuedCertificateNumber &&
+          issuedVerificationCode
+        ) {
+          certNumber = issuedCertificateNumber;
+          verifyCode = issuedVerificationCode;
           verifyUrl  = getPublicVerificationUrl(certNumber);
+          certificateIssueDate = issuedCertificate.issueDate || '';
           if (issueRes.isExisting) {
             toast.success('Certificate retrieved from official registry.');
           } else {
             toast.success('Certificate registered in official DBU database.');
           }
         } else {
-          toast.error('Could not register certificate. Generating preview only.');
+          toast.error('Could not register the certificate. No certificate was generated.');
+          return;
         }
       } catch (issueErr) {
         toast.dismiss(issueToast);
-        toast.error('Could not reach the certificate registry. Generating preview only.');
         console.error('Certificate issue error:', issueErr);
+        toast.error(
+          issueErr?.message
+            ? `Certificate issuance failed: ${issueErr.message}`
+            : 'Could not reach the certificate registry. No certificate was generated.'
+        );
+        return;
+      } finally {
+        certificateIssuanceInProgress.current = false;
       }
     }
 
@@ -2810,6 +2841,8 @@ export function Clubs() {
 
     const certPayload = {
       certificate_id:    certNumber,
+      isSample,
+      issue_date: certificateIssueDate,
       verification_code: verifyCode,
       verification_url:  verifyUrl,
       recipient_name_en: recipientEnName,
@@ -2890,22 +2923,25 @@ export function Clubs() {
   };
 
   const handleDownloadRepCertificate = async (memberUserId, memberName) => {
+    const loadToast = toast.loading("Generating representative certificate...");
     try {
-      const clubId = selectedClubDetails._id || selectedClubDetails.id;
-      const loadToast = toast.loading("Generating representative certificate...");
+      const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
+      if (!clubId) throw new Error("Select a club before generating a certificate.");
+
       const res = await apiService.verifyCertificateEligibility(clubId, memberUserId);
       toast.dismiss(loadToast);
       if (res.success && res.eligible) {
-        toast.success("Representative certificate generated!");
-        handleDownloadCertificate({
+        await handleDownloadCertificate({
           ...res,
           userId: memberUserId,
+          studentName: res.studentName || memberName,
           isRepresentative: true
         });
       } else {
         toast.error("Failed to generate representative certificate: not eligible.");
       }
     } catch (err) {
+      toast.dismiss(loadToast);
       toast.error(err.message || "Error generating certificate");
     }
   };
@@ -2964,20 +3000,6 @@ export function Clubs() {
       setEligibleData(null);
     }
   }, [showClubDetails, selectedClubDetails?._id, selectedClubDetails?.id, user, isLeader, isCoordinator]);
-
-  const categories = [
-    "All",
-    ...(user ? ["Joined"] : []),
-    "Academic",
-    "Sports",
-    "Cultural",
-    "Technology",
-    "Service",
-    "Arts",
-    "Professional",
-    "Social",
-    "Other",
-  ];
 
   const { id: urlClubId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -4513,7 +4535,7 @@ export function Clubs() {
                         setNewClub({ ...newClub, category: e.target.value })
                       }
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
-                      {categories.filter((cat) => cat !== "All" && cat !== "Joined").map((cat) => (
+                      {CLUB_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
                           {cat}
                         </option>
@@ -4967,6 +4989,11 @@ export function Clubs() {
           isOpen={showNewProposalModal}
           onClose={() => setShowNewProposalModal(false)}
           user={user}
+          authLoading={authLoading}
+          onLogin={() => {
+            setShowNewProposalModal(false);
+            navigate("/login");
+          }}
           onSubmitted={(details) => {
             setProposalSuccessDetails(details);
             setShowProposalSuccessModal(true);

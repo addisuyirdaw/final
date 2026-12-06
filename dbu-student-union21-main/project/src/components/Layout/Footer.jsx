@@ -99,7 +99,7 @@ export function Footer({ compact = false }) {
 						</ul>
 					</div>
 
-					{/* Contact Info */}
+					{/* Contact form */}
 					<div>
 						<h4 className="text-sm uppercase tracking-wider font-bold text-[#E3B34C] mb-4">Contact Us</h4>
 						<ul className="space-y-3 text-slate-300 text-sm">
@@ -114,6 +114,11 @@ export function Footer({ compact = false }) {
 							<li className="flex items-center space-x-2.5">
 								<Phone className="w-4 h-4 text-[#E3B34C] shrink-0" />
 								<span>+251940414243</span>
+							</li>
+							<li>
+								<Link to="/contact" className="text-slate-300 hover:text-[#E3B34C] transition-colors">
+									Send a message
+								</Link>
 							</li>
 						</ul>
 					</div>

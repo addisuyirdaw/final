@@ -8,6 +8,7 @@ import {
   Calendar,
   BookOpen,
   FileText,
+  Award,
   Shield,
   CheckCircle2,
   ExternalLink,
@@ -22,7 +23,8 @@ import {
   getClubCampus,
   getClubLogoUrl,
   getClubInitials,
-  getCategoryMonogramClass
+  getCategoryMonogramClass,
+  isAssignedClubAdministrator
 } from "../../../utils/clubHelpers";
 import { ManageOverviewSection } from "./ManageOverviewSection";
 import { ManageMembersSection } from "./ManageMembersSection";
@@ -33,10 +35,12 @@ import { ManageReportsSection } from "./ManageReportsSection";
 import { ManageLeadershipSection } from "./ManageLeadershipSection";
 import { ManageRenewalSection } from "./ManageRenewalSection";
 import { ClubPublishing } from "../Publishing/ClubPublishing";
+import { ManageCertificatesSection } from "./ManageCertificatesSection";
 
 const SECTIONS = [
   { id: "overview", label: "Overview & Settings", icon: Settings },
   { id: "members", label: "Members & Applications", icon: Users },
+  { id: "certificates", label: "Certificates", icon: Award },
   { id: "announcements", label: "Announcements", icon: Megaphone },
   { id: "events", label: "Events & Attendance", icon: Calendar },
   { id: "projects", label: "Projects", icon: BookOpen },
@@ -81,6 +85,17 @@ export function ClubManagePage() {
   useEffect(() => {
     loadClub();
   }, [loadClub]);
+
+  useEffect(() => {
+    if (
+      club &&
+      isAssignedClubAdministrator(club, user) &&
+      !isAuthorizedClubManager(club, user) &&
+      section !== "certificates"
+    ) {
+      navigate(`/clubs/${clubId}/manage/certificates`, { replace: true });
+    }
+  }, [club, clubId, navigate, section, user]);
 
   const handleSelectSection = (sectionId) => {
     setActiveSection(sectionId);
@@ -132,7 +147,10 @@ export function ClubManagePage() {
     );
   }
 
-  const authorized = isAuthorizedClubManager(club, user);
+  const hasFullManagementAccess = isAuthorizedClubManager(club, user);
+  const isCertificateOnlyAdmin =
+    isAssignedClubAdministrator(club, user) && !hasFullManagementAccess;
+  const authorized = hasFullManagementAccess || isCertificateOnlyAdmin;
 
   if (!authorized) {
     return (
@@ -168,9 +186,13 @@ export function ClubManagePage() {
     ? club.members.filter((m) => m?.status === "pending").length
     : 0;
   const logoUrl = getClubLogoUrl(club);
+  const visibleSections = isCertificateOnlyAdmin
+    ? SECTIONS.filter((item) => item.id === "certificates")
+    : SECTIONS;
+  const displayedSection = isCertificateOnlyAdmin ? "certificates" : activeSection;
 
   const renderSection = () => {
-    switch (activeSection) {
+    switch (displayedSection) {
       case "members":
         return (
           <ManageMembersSection
@@ -205,6 +227,8 @@ export function ClubManagePage() {
         );
       case "renewal":
         return <ManageRenewalSection club={club} currentUser={user} />;
+      case "certificates":
+        return <ManageCertificatesSection club={club} onClubUpdated={loadClub} />;
       case "overview":
       default:
         return <ManageOverviewSection club={club} currentUser={user} onClubUpdated={loadClub} />;
@@ -284,11 +308,11 @@ export function ClubManagePage() {
           </label>
           <select
             id="manage-section-select"
-            value={activeSection}
+            value={displayedSection}
             onChange={(e) => handleSelectSection(e.target.value)}
             className="w-full px-3.5 py-2.5 text-sm font-semibold bg-white border border-slate-200 rounded-xl text-slate-900"
           >
-            {SECTIONS.map((s) => (
+            {visibleSections.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}
                 {s.id === "members" && pendingCount > 0 ? ` (${pendingCount} pending)` : ""}
@@ -303,9 +327,9 @@ export function ClubManagePage() {
             aria-label="Management Sections"
             className="hidden lg:block w-64 shrink-0 bg-[#F8FAFC] border border-slate-200 rounded-xl p-2 space-y-1 sticky top-20"
           >
-            {SECTIONS.map((item) => {
+            {visibleSections.map((item) => {
               const IconComp = item.icon;
-              const isActive = activeSection === item.id;
+              const isActive = displayedSection === item.id;
               return (
                 <button
                   key={item.id}

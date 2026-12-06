@@ -25,11 +25,13 @@ const rateLimit = require('express-rate-limit');
 const { sendRepresentativeAppointmentEmail, sendMemberApprovalEmail, sendRestrictionEmail, sendUnrestrictionEmail } = require('../utils/emailService');
 const {
   protect,
+  studentOnly,
   adminOnly,
   clubAdminOnly,
   optionalAuth,
   clubLeader,
   checkIsClubAuthorized,
+  isAssignedClubManager,
   isCampusAdmin,
   isGlobalClubOversight,
   isCampusMatch,
@@ -728,8 +730,9 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     // Check permissions for non-active clubs
     const isLeader = checkIsClubAuthorized(club, req.user);
+    const isAssignedManager = isAssignedClubManager(club, req.user);
 
-    if (club.status !== 'active' && !isGlobalClubOversight(req.user) && !isLeader) {
+    if (club.status !== 'active' && !isGlobalClubOversight(req.user) && !isLeader && !isAssignedManager) {
       return res.status(404).json({
         success: false,
         message: 'Club not found or access denied'
@@ -892,7 +895,19 @@ router.post('/', protect, clubAdminOnly, validateClub, async (req, res) => {
 // @access  Private/Club Leader
 router.put('/:id', protect, clubLeader, async (req, res) => {
   try {
-    const { name, description, category, campus, image, contactEmail, meetingSchedule, requirements, status } = req.body;
+    const {
+      name,
+      description,
+      category,
+      campus,
+      image,
+      coverImage,
+      gallery,
+      contactEmail,
+      meetingSchedule,
+      requirements,
+      status
+    } = req.body;
 
     const club = await Club.findById(req.params.id);
     if (!club) {
@@ -937,6 +952,16 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
       club.campus = campus;
     }
     if (image !== undefined) club.image = image;
+    if (coverImage !== undefined) club.coverImage = coverImage;
+    if (gallery !== undefined) {
+      if (!Array.isArray(gallery) || gallery.some((imageUrl) => typeof imageUrl !== 'string')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Gallery must be a list of image URLs'
+        });
+      }
+      club.gallery = gallery.map((imageUrl) => imageUrl.trim()).filter(Boolean);
+    }
     if (contactEmail !== undefined) club.contactEmail = contactEmail;
     if (meetingSchedule !== undefined) club.meetingSchedule = meetingSchedule;
     if (requirements !== undefined) club.requirements = requirements;
@@ -1113,7 +1138,7 @@ router.delete("/:id", protect, clubAdminOnly, async (req, res) => {
 // @desc    Join club
 // @route   POST /api/clubs/:id/join
 // @access  Private
-router.post('/:id/join', optionalAuth, async (req, res) => {
+router.post('/:id/join', protect, studentOnly, async (req, res) => {
   try {
     const result = await clubService.joinClub(req.params.id, req.user, req.body);
     
@@ -2596,7 +2621,11 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
 
     const requesterId = String(req.user._id || req.user.id);
     const requestedUserId = req.query.userId ? String(req.query.userId) : requesterId;
-    if (requestedUserId !== requesterId && !checkIsClubAuthorized(club, req.user)) {
+    if (
+      requestedUserId !== requesterId &&
+      !checkIsClubAuthorized(club, req.user) &&
+      !isAssignedClubManager(club, req.user)
+    ) {
       return res.status(403).json({ success: false, message: 'Access denied. Not authorized to inspect another student certificate eligibility.' });
     }
     const userId = requestedUserId;
@@ -2726,11 +2755,21 @@ router.post('/:id/toggle-certificates', protect, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Club not found' });
     }
 
-    if (!checkIsClubAuthorized(club, req.user)) {
+    if (!checkIsClubAuthorized(club, req.user) && !isAssignedClubManager(club, req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied. Only authorized leaders, coordinators, or campus admins can toggle certificates.' });
     }
 
-    club.certificateDownloadEnabled = club.certificateDownloadEnabled === false ? true : false;
+    if (req.body.enabled !== undefined && typeof req.body.enabled !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'enabled must be a boolean'
+      });
+    }
+
+    club.certificateDownloadEnabled =
+      req.body.enabled === undefined
+        ? club.certificateDownloadEnabled === false
+        : req.body.enabled;
     await club.save();
 
     res.json({

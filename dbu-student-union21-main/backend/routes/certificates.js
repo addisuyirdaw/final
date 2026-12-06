@@ -5,7 +5,12 @@ const Certificate = require('../models/Certificate');
 const User = require('../models/User');
 const Club = require('../models/Club');
 const SystemConfig = require('../models/SystemConfig');
-const { protect, adminOnly } = require('../middleware/auth');
+const {
+  protect,
+  adminOnly,
+  checkIsClubAuthorized,
+  isAssignedClubManager,
+} = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -44,11 +49,12 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
     .filter(Boolean)
     .map(String);
 
-  const isRequesterClubLeader = clubLeadershipIds.includes(requesterId);
   const isTargetClubLeader = clubLeadershipIds.includes(targetId);
   const isSelfRequest = requesterId === targetId;
+  const isRequesterClubManager =
+    checkIsClubAuthorized(club, requester) || isAssignedClubManager(club, requester);
 
-  if (!isPrivilegedOfficial && !isRequesterClubLeader && !isSelfRequest) {
+  if (!isPrivilegedOfficial && !isRequesterClubManager && !isSelfRequest) {
     return {
       authorized: false,
       status: 403,
@@ -66,14 +72,6 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
         authorized: false,
         status: 403,
         message: 'Access denied. Student is not an approved member or leader of this club.',
-      };
-    }
-
-    if (club.certificateDownloadEnabled === false) {
-      return {
-        authorized: false,
-        status: 403,
-        message: 'Certificate issuance is currently restricted for this club.',
       };
     }
 
@@ -196,6 +194,13 @@ router.post('/issue', protect, async (req, res) => {
           startDateEC: existing.startDateEC,
           endDateEC: existing.endDateEC,
         },
+      });
+    }
+
+    if (club.certificateDownloadEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Certificate issuance is currently paused for this club.',
       });
     }
 
@@ -412,6 +417,43 @@ router.get('/student/:studentId', protect, async (req, res) => {
     return res.status(200).json({ success: true, certificates: certs });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch student certificates' });
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/certificates/club/:clubId
+// List certificate records for a club's authorized manager
+// ────────────────────────────────────────────────────────────────────────────
+router.get('/club/:clubId', protect, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(clubId)) {
+      return res.status(400).json({ success: false, message: 'Invalid club ID' });
+    }
+
+    const club = await Club.findById(clubId).select('_id campus leadership');
+    if (!club) {
+      return res.status(404).json({ success: false, message: 'Club not found' });
+    }
+
+    const isOfficial =
+      req.user.isAdmin === true || OFFICIAL_CERT_ISSUER_ROLES.includes(req.user.role);
+    const isAuthorizedManager =
+      checkIsClubAuthorized(club, req.user) || isAssignedClubManager(club, req.user);
+    if (!isOfficial && !isAuthorizedManager) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
+    const certificates = await Certificate.find({ clubId: String(club._id) })
+      .select(
+        'certificateNumber studentId studentName studentUsername clubId clubName role issueDate status revokeReason revokedAt createdAt'
+      )
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({ success: true, certificates });
+  } catch (err) {
+    console.error('Club certificate lookup error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to fetch club certificates' });
   }
 });
 

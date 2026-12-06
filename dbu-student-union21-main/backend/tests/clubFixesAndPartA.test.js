@@ -258,4 +258,39 @@ describe('Step 1 Critical Club Fixes & Part A API Guarantees', () => {
     expect(leaderDetail.status).toBe(200);
     expect(leaderDetail.body.club.members.length).toBe(2);
   });
+
+  it('lets authorized club leaders manage club website images without exposing the private roster', async () => {
+    const websiteImages = {
+      image: '/uploads/clubs/alpha-logo.png',
+      coverImage: '/uploads/clubs/alpha-cover.jpg',
+      gallery: [
+        '/uploads/clubs/alpha-event.jpg',
+        '/uploads/clubs/alpha-project.jpg',
+        '',
+      ],
+    };
+
+    const update = await request(app)
+      .put(`/api/clubs/${clubA._id}`)
+      .set('Authorization', `Bearer ${clubAToken}`)
+      .send(websiteImages);
+
+    expect(update.status).toBe(200);
+    expect(update.body.club.image).toBe(websiteImages.image);
+    expect(update.body.club.coverImage).toBe(websiteImages.coverImage);
+    expect(update.body.club.gallery).toEqual(websiteImages.gallery.slice(0, 2));
+
+    const publicDetail = await request(app).get(`/api/clubs/${clubA._id}`);
+    expect(publicDetail.status).toBe(200);
+    expect(publicDetail.body.club.image).toBe(websiteImages.image);
+    expect(publicDetail.body.club.coverImage).toBe(websiteImages.coverImage);
+    expect(publicDetail.body.club.gallery).toEqual(websiteImages.gallery.slice(0, 2));
+    expect(publicDetail.body.club.members).toEqual([]);
+
+    const invalidGallery = await request(app)
+      .put(`/api/clubs/${clubA._id}`)
+      .set('Authorization', `Bearer ${clubAToken}`)
+      .send({ gallery: ['valid-image.png', null] });
+    expect(invalidGallery.status).toBe(400);
+  });
 });

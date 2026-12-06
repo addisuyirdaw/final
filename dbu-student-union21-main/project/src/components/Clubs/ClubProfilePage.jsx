@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useLocation, Link } from "react-router-dom";
 import {
   ArrowLeft,
   Users,
@@ -38,10 +38,12 @@ const TABS = [
   { id: "activities", label: "Activities" },
   { id: "leadership", label: "Leadership" },
   { id: "events", label: "Events" },
+  { id: "gallery", label: "Gallery" },
 ];
 
 export function ClubProfilePage() {
   const { id } = useParams();
+  const location = useLocation();
   const { user } = useAuth();
 
   const [club, setClub] = useState(null);
@@ -51,6 +53,10 @@ export function ClubProfilePage() {
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState("overview");
   const [showApplySection, setShowApplySection] = useState(false);
+  const gallery = Array.isArray(club?.gallery)
+    ? club.gallery.filter((imageUrl) => typeof imageUrl === "string" && imageUrl.trim())
+    : [];
+  const [failedCoverUrl, setFailedCoverUrl] = useState("");
 
   const loadClubProfile = useCallback(async () => {
     if (!id) return;
@@ -94,6 +100,25 @@ export function ClubProfilePage() {
   useEffect(() => {
     loadClubProfile();
   }, [loadClubProfile]);
+
+  useEffect(() => {
+    if (location.hash !== "#apply-section") return;
+
+    setShowApplySection(true);
+    const timeoutId = window.setTimeout(() => {
+      document
+        .getElementById("apply-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [location.hash, club]);
+
+  useEffect(() => {
+    if (activeTab === "gallery" && gallery.length === 0) {
+      setActiveTab("overview");
+    }
+  }, [activeTab, gallery.length]);
 
   const handleOpenApply = () => {
     setShowApplySection(true);
@@ -154,6 +179,11 @@ export function ClubProfilePage() {
 
   const clubId = club._id || club.id;
   const logoUrl = getClubLogoUrl(club);
+  const coverImage =
+    typeof club.coverImage === "string" && club.coverImage.trim()
+      ? club.coverImage.trim()
+      : "";
+  const showCoverImage = coverImage && failedCoverUrl !== coverImage;
   const initials = getClubInitials(club.name);
   const monogramClasses = getCategoryMonogramClass(club.category);
   const campus = getClubCampus(club);
@@ -176,6 +206,23 @@ export function ClubProfilePage() {
   const publishedEvents = Array.isArray(club.events)
     ? [...club.events].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
     : [];
+  const availableTabs = TABS.filter((tab) => tab.id !== "gallery" || gallery.length > 0);
+
+  const handleTabKeyDown = (event, currentIndex) => {
+    let nextIndex;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % availableTabs.length;
+    if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + availableTabs.length) % availableTabs.length;
+    }
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = availableTabs.length - 1;
+    if (nextIndex === undefined) return;
+
+    event.preventDefault();
+    const nextTab = availableTabs[nextIndex];
+    setActiveTab(nextTab.id);
+    document.getElementById(`club-tab-${nextTab.id}`)?.focus();
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -191,14 +238,28 @@ export function ClubProfilePage() {
       </div>
 
       {/* Club Profile Identity Header */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {showCoverImage && (
+          <div className="h-40 sm:h-52 lg:h-64 bg-slate-100">
+            <img
+              src={coverImage}
+              alt=""
+              className="h-full w-full object-cover"
+              loading="eager"
+              onError={() => setFailedCoverUrl(coverImage)}
+            />
+          </div>
+        )}
+        <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-start gap-4 sm:gap-5">
             {logoUrl ? (
               <img
                 src={logoUrl}
                 alt={club.name}
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                onError={(event) => {
+                  event.currentTarget.hidden = true;
+                }}
               />
             ) : (
               <div
@@ -282,7 +343,7 @@ export function ClubProfilePage() {
                   onClick={handleOpenApply}
                   className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg text-sm font-semibold bg-sky-600 text-white hover:bg-sky-700 transition-colors"
                 >
-                  Apply to Join
+                  {membershipStatus === "withdrawn" ? "Apply Again" : "Apply to Join"}
                 </button>
               )
             )}
@@ -290,23 +351,27 @@ export function ClubProfilePage() {
         </div>
       </section>
 
-      {/* Clean 4-Tab Profile Navigation */}
+      {/* Shared club website section navigation */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div
           role="tablist"
-          aria-label="Club profile sections"
+          aria-label="Club website sections"
           className="flex border-b border-slate-200 overflow-x-auto"
         >
-          {TABS.map((tab) => {
+          {availableTabs.map((tab, index) => {
             const selected = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 role="tab"
+                id={`club-tab-${tab.id}`}
+                aria-controls="club-profile-tabpanel"
                 type="button"
                 aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-5 py-3.5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+                className={`px-5 py-3.5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-700 ${
                   selected
                     ? "border-sky-600 text-sky-700 bg-sky-50/40"
                     : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50"
@@ -318,7 +383,13 @@ export function ClubProfilePage() {
           })}
         </div>
 
-        <div className="p-6">
+        <div
+          id="club-profile-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`club-tab-${activeTab}`}
+          tabIndex={0}
+          className="p-6"
+        >
           {/* Tab 1: Overview */}
           {activeTab === "overview" && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -638,6 +709,31 @@ export function ClubProfilePage() {
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === "gallery" && (
+            <section aria-labelledby="club-gallery-heading" className="space-y-4">
+              <div>
+                <h2 id="club-gallery-heading" className="text-base font-semibold text-slate-900">
+                  {club.name} Gallery
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Photos shared by this club.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {gallery.map((imageUrl, index) => (
+                  <img
+                    key={`${imageUrl}-${index}`}
+                    src={imageUrl}
+                    alt={`${club.name} gallery image ${index + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="aspect-[4/3] w-full rounded-lg border border-slate-200 bg-slate-100 object-cover"
+                  />
+                ))}
+              </div>
+            </section>
           )}
         </div>
       </div>

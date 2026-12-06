@@ -15,17 +15,41 @@ class ClubService {
    * @returns {Object} Result indicating success, autoApproved status, message, and statusCode.
    */
   async joinClub(clubId, authUser, joinDetails) {
+    if (!authUser) {
+      return {
+        success: false,
+        statusCode: 401,
+        message: 'Please sign in with your student account to apply for club membership.'
+      };
+    }
+
+    if (authUser.role !== 'student' || authUser.isAdmin === true) {
+      return {
+        success: false,
+        statusCode: 403,
+        message: 'Only student accounts can apply for club membership.'
+      };
+    }
+
     const { 
-      fullName, 
-      studentId, 
-      department, 
-      year, 
       contact, 
       phone, 
       email, 
       background, 
       applicationData 
     } = (joinDetails || {});
+
+    if (
+      applicationData !== undefined &&
+      applicationData !== null &&
+      (typeof applicationData !== 'object' || Array.isArray(applicationData))
+    ) {
+      return {
+        success: false,
+        statusCode: 400,
+        message: 'Application answers must be submitted as an object.'
+      };
+    }
 
     const club = await Club.findById(clubId);
     if (!club) {
@@ -49,13 +73,13 @@ class ClubService {
       (club.description && /rotaract/i.test(club.description))
     );
 
-    const resolvedFullName = (fullName || applicationData?.fullName || authUser?.name || '').trim();
-    const resolvedDepartment = (department || applicationData?.department || authUser?.department || '').trim();
-    const resolvedYear = (year || applicationData?.year || authUser?.year || '').trim();
-    const resolvedStudentId = (studentId || applicationData?.studentId || authUser?.username || '').trim();
-    let resolvedPhone = (phone || applicationData?.phone || authUser?.phoneNumber || authUser?.phone || '').trim();
-    let resolvedEmail = (email || applicationData?.email || authUser?.email || '').trim().toLowerCase();
-    const resolvedContact = (contact || resolvedPhone || resolvedEmail || '').trim();
+    const resolvedFullName = String(authUser.name || '').trim();
+    const resolvedDepartment = String(authUser.department || '').trim();
+    const resolvedYear = String(authUser.year || '').trim();
+    const resolvedStudentId = String(authUser.username || '').trim();
+    let resolvedPhone = String(authUser.phoneNumber || authUser.phone || phone || applicationData?.phone || '').trim();
+    let resolvedEmail = String(authUser.email || email || applicationData?.email || '').trim().toLowerCase();
+    const resolvedContact = String(contact || resolvedPhone || resolvedEmail || '').trim();
 
     if (!resolvedEmail && resolvedContact.includes('@')) {
       resolvedEmail = resolvedContact.toLowerCase();
@@ -64,33 +88,25 @@ class ClubService {
       resolvedPhone = resolvedContact;
     }
 
-    if (!resolvedFullName || !resolvedDepartment || !resolvedYear) {
+    if (!resolvedFullName || !resolvedStudentId || !resolvedDepartment || !resolvedYear) {
       return {
         success: false,
         statusCode: 400,
-        message: 'Full name, department, and academic year are required'
-      };
-    }
-
-    if (!authUser && !resolvedStudentId) {
-      return {
-        success: false,
-        statusCode: 400,
-        message: 'Student ID number is required'
-      };
-    }
-
-    if (!authUser && !resolvedContact) {
-      return {
-        success: false,
-        statusCode: 400,
-        message: 'Please provide a contact phone number or email address'
+        message: 'Complete your student profile with your name, student ID, department, and academic year before applying.'
       };
     }
 
     const resolvedBackground = (background || applicationData?.motivation || 'Applied to join the club').trim();
 
-    if (isRotaract && applicationData) {
+    if (isRotaract) {
+      if (!applicationData || typeof applicationData !== 'object' || Array.isArray(applicationData)) {
+        return {
+          success: false,
+          statusCode: 400,
+          message: 'Rotaract application answers are required.'
+        };
+      }
+
       // Validate key recruitment questionnaire requirements
       const requiredFields = [
         { key: 'gender', label: 'Gender' },
@@ -115,59 +131,119 @@ class ClubService {
           };
         }
       }
+
+      const age = Number(applicationData.age);
+      if (!Number.isFinite(age) || age < 15) {
+        return {
+          success: false,
+          statusCode: 400,
+          message: 'Rotaract recruitment requirement missing: provide a valid Age.'
+        };
+      }
+
+      if (
+        !Array.isArray(applicationData.interestedAreas) ||
+        applicationData.interestedAreas.length === 0 ||
+        applicationData.interestedAreas.some((area) => !String(area || '').trim())
+      ) {
+        return {
+          success: false,
+          statusCode: 400,
+          message: 'Rotaract recruitment requirement missing: select at least one Area of Interest.'
+        };
+      }
+
+      if (
+        applicationData.volunteerExperience === 'Yes' &&
+        !String(applicationData.volunteerDetails || '').trim()
+      ) {
+        return {
+          success: false,
+          statusCode: 400,
+          message: 'Rotaract recruitment requirement missing: describe your Volunteer Experience.'
+        };
+      }
     }
 
-    // Attempt to associate with an existing User account if available
-    let targetUser = authUser || null;
-    if (!targetUser && (resolvedStudentId || resolvedEmail)) {
-      try {
-        const query = [];
-        if (resolvedStudentId) {
-          const safeId = String(resolvedStudentId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          query.push({ username: new RegExp(`^${safeId}$`, 'i') });
-        }
-        if (resolvedEmail) {
-          query.push({ email: resolvedEmail });
-        }
-        if (query.length > 0) {
-          const matched = await User.findOne({ $or: query });
-          if (matched) {
-            targetUser = matched;
-          }
-        }
-      } catch (err) {
-        console.warn('Matching user account lookup error:', err.message);
-      }
+    const targetUser = authUser;
+    const authenticatedUserId = String(authUser._id || authUser.id || '');
+    if (!authenticatedUserId) {
+      return {
+        success: false,
+        statusCode: 401,
+        message: 'Your student account could not be verified. Please sign in again.'
+      };
     }
 
-    // Check if user has already applied or is a member (Duplicate prevention)
-    const existingMember = club.members.find(member => {
-      // 1. Check by User ObjectId if linked
-      if (targetUser && member.user && String(member.user._id || member.user) === String(targetUser._id)) {
-        return true;
+    const savedApplicationData = applicationData
+      ? {
+          ...applicationData,
+          fullName: resolvedFullName,
+          studentId: resolvedStudentId,
+          department: resolvedDepartment,
+          year: resolvedYear
+        }
+      : null;
+    if (savedApplicationData) {
+      delete savedApplicationData.user;
+    }
+
+    const memberOwnerId = (member) =>
+      member.user ? String(member.user._id || member.user) : '';
+    const existingMember = club.members.find(
+      (member) => memberOwnerId(member) === authenticatedUserId
+    );
+
+    if (!existingMember) {
+      const normalizeIdentity = (value) => String(value || '').trim().toLowerCase();
+      // Contact values can reveal a collision, but never establish ownership.
+      const contactValues = new Set(
+        [
+          authUser.email,
+          authUser.phoneNumber,
+          authUser.phone,
+          contact,
+          phone,
+          email,
+          applicationData?.phone,
+          applicationData?.email,
+          resolvedContact,
+          resolvedPhone,
+          resolvedEmail
+        ]
+          .map(normalizeIdentity)
+          .filter(Boolean)
+      );
+      const authenticatedStudentId = normalizeIdentity(authUser.username);
+      const conflictingMember = club.members.find((member) => {
+        const memberStudentIds = [
+          member.studentId,
+          member.applicationData?.studentId
+        ].map(normalizeIdentity);
+        const memberContactValues = [
+          member.phone,
+          member.email,
+          member.contact,
+          member.applicationData?.phone,
+          member.applicationData?.email
+        ]
+          .map(normalizeIdentity)
+          .filter(Boolean);
+
+        return (
+          (authenticatedStudentId && memberStudentIds.includes(authenticatedStudentId)) ||
+          memberContactValues.some((value) => contactValues.has(value))
+        );
+      });
+
+      if (conflictingMember) {
+        return {
+          success: false,
+          statusCode: 409,
+          message: 'An existing membership record matches information on this application but cannot be safely linked to your account. Please contact the club administrator to resolve it.'
+        };
       }
-      // 2. Check by Student ID
-      const mStudentId = (member.studentId || member.applicationData?.studentId || '').trim().toLowerCase();
-      if (resolvedStudentId && mStudentId && mStudentId === resolvedStudentId.toLowerCase()) {
-        return true;
-      }
-      // 3. Check by Email
-      const mEmail = (member.email || member.applicationData?.email || '').trim().toLowerCase();
-      if (resolvedEmail && mEmail && mEmail === resolvedEmail) {
-        return true;
-      }
-      // 4. Check by Phone
-      const mPhone = (member.phone || member.applicationData?.phone || (!member.contact?.includes('@') ? member.contact : '') || '').trim();
-      if (resolvedPhone && mPhone && mPhone === resolvedPhone) {
-        return true;
-      }
-      // 5. Check by Direct Contact Match
-      const mContact = (member.contact || '').trim().toLowerCase();
-      if (resolvedContact && mContact && mContact === resolvedContact.toLowerCase()) {
-        return true;
-      }
-      return false;
-    });
+    }
 
     if (existingMember) {
       if (existingMember.status === 'pending') {
@@ -186,7 +262,6 @@ class ClubService {
       }
     }
 
-    // Unauthenticated/guest applications always require manual leadership review
     const isAutoApprove = Boolean(targetUser && !isRotaract && club.requireApproval === false);
     const memberStatus = isAutoApprove ? 'approved' : 'pending';
 
@@ -200,7 +275,7 @@ class ClubService {
       existingMember.phone = resolvedPhone;
       existingMember.email = resolvedEmail;
       existingMember.background = resolvedBackground;
-      existingMember.applicationData = applicationData || null;
+      existingMember.applicationData = savedApplicationData;
       existingMember.role = 'member';
       existingMember.status = memberStatus;
       existingMember.joinedAt = new Date();
@@ -219,7 +294,7 @@ class ClubService {
         phone: resolvedPhone,
         email: resolvedEmail,
         background: resolvedBackground,
-        applicationData: applicationData || null,
+        applicationData: savedApplicationData,
         role: 'member',
         status: memberStatus,
         joinedAt: new Date(),
