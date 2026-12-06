@@ -2609,7 +2609,7 @@ router.get('/:id/events/:eventId/transactions', protect, clubLeader, async (req,
   }
 });
 
-// @desc    Verify certificate eligibility based on attendance ratio
+// @desc    Verify certificate request eligibility for approved club membership
 // @route   GET /api/clubs/:clubId/certificate/verify
 // @access  Private
 router.get('/:clubId/certificate/verify', protect, async (req, res) => {
@@ -2635,7 +2635,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
     let ruleFlags = {
       graduationYearRequired: true,
       activeMemberRequired: true,
-      attendanceRatioRequired: true,
       portalActivityRequired: true
     };
     try {
@@ -2643,7 +2642,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       if (cfg) {
         ruleFlags.graduationYearRequired  = cfg.graduationYearRequired  ?? true;
         ruleFlags.activeMemberRequired    = cfg.activeMemberRequired    ?? true;
-        ruleFlags.attendanceRatioRequired = cfg.attendanceRatioRequired ?? true;
         ruleFlags.portalActivityRequired  = cfg.portalActivityRequired  ?? true;
       }
     } catch (_) { /* safe fallback to all-required */ }
@@ -2657,10 +2655,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
         return res.json({
           success: true,
           eligible: false,
-          percentage: 0,
-          required: club.minAttendanceForCertificate || 75,
-          attended: 0,
-          totalEvents: club.totalEventsHeld || 0,
           studentName: req.user.name,
           studentNameAm: req.user.nameAm || '',
           clubName: club.name,
@@ -2677,14 +2671,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Student account not found' });
     }
 
-    const totalHeld = club.totalEventsHeld || 0;
-    const attended = member ? (member.attendanceCount || 0) : 0;
-    let percentage = 0;
-    if (member && totalHeld > 0) {
-      percentage = Math.round((attended / totalHeld) * 100);
-    }
-
-    const requiredPercent = club.minAttendanceForCertificate || 75;
     const certsEnabled = club.certificateDownloadEnabled !== false;
 
     // ── Build per-gate results ─────────────────────────────────────────────────
@@ -2692,7 +2678,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
     // (we don't store graduation year; treat as passed when rule is Optional)
     const gradPassed   = !ruleFlags.graduationYearRequired || true; // structural gate — pass when Optional, or always pass
     const memberPassed = !ruleFlags.activeMemberRequired   || (member !== undefined || isPresident);
-    const attendPassed = !ruleFlags.attendanceRatioRequired || isPresident || (percentage >= requiredPercent);
     const portalPassed = !ruleFlags.portalActivityRequired  || true; // structural gate — no portal metric stored; pass when Optional
 
     const gates = {
@@ -2706,11 +2691,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
         status: memberPassed ? (!ruleFlags.activeMemberRequired    ? 'Bypassed' : 'Passed') : 'Failed',
         bypassed: !ruleFlags.activeMemberRequired
       },
-      attendance: {
-        label: '75% Attendance Ratio Rule',
-        status: attendPassed ? (!ruleFlags.attendanceRatioRequired ? 'Bypassed' : 'Passed') : 'Failed',
-        bypassed: !ruleFlags.attendanceRatioRequired
-      },
       portalActivity: {
         label: 'Portal Active Usage Monitor',
         status: portalPassed ? (!ruleFlags.portalActivityRequired  ? 'Bypassed' : 'Passed') : 'Failed',
@@ -2718,16 +2698,12 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       }
     };
 
-    const allGatesPassed = gradPassed && memberPassed && attendPassed && portalPassed;
+    const allGatesPassed = gradPassed && memberPassed && portalPassed;
     const eligible = certsEnabled && allGatesPassed;
 
     res.json({
       success: true,
       eligible,
-      percentage: isPresident ? 100 : percentage,
-      required: requiredPercent,
-      attended,
-      totalEvents: totalHeld,
       studentName: targetStudent.name,
       studentNameAm: targetStudent.nameAm || '',
       clubName: club.name,

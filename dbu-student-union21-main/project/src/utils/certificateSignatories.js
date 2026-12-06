@@ -42,20 +42,6 @@ function resolvePosition(position, records, missing) {
   }
 
   const record = activePositionRecords[0];
-  const priorityConflicts = (Array.isArray(records) ? records : []).filter(
-    (candidate) =>
-      candidate?.isActive !== false &&
-      Number(candidate?.priority) === 1 &&
-      String(candidate?._id || candidate?.id || "") !==
-        String(record?._id || record?.id || "")
-  );
-  if (priorityConflicts.length > 0) {
-    missing.push(
-      `The ${position.pageGroup} priority=1 position is also claimed by another active record; resolve the position conflict before issuing certificates.`
-    );
-    return null;
-  }
-
   const signer = {
     name: String(record.name || "").trim(),
     nameAm: String(record.nameAm || "").trim(),

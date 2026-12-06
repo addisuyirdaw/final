@@ -135,6 +135,11 @@ export function MyCertificatesPage() {
         String(certificate.clubId) === String(clubId) &&
         certificate.role === "Active Member" &&
         certificate.status === "VALID"
+    ) || certificates.find(
+      (certificate) =>
+        String(certificate.clubId) === String(clubId) &&
+        certificate.role === "Active Member" &&
+        certificate.status === "PENDING"
     );
 
   const openCertificate = (certificate, club = {}, recipientNameAm = user?.nameAm) => {
@@ -204,10 +209,12 @@ export function MyCertificatesPage() {
     }
     const eligibilityResponse = await apiService.verifyCertificateEligibility(clubId);
     if (!eligibilityResponse?.success || !eligibilityResponse.eligible) {
-      const attendanceMessage = eligibilityResponse?.percentage != null
-        ? `Your attendance is ${eligibilityResponse.percentage}%; ${eligibilityResponse.required}% is required.`
-        : "This club has not enabled certificate issuance for your membership.";
-      throw new Error(eligibilityResponse?.message || attendanceMessage);
+      throw new Error(
+        eligibilityResponse?.message ||
+        (eligibilityResponse?.certificateDownloadEnabled === false
+          ? "Certificate requests are currently paused for this club."
+          : "Your certificate request is not available yet.")
+      );
     }
 
     const joinedAt = membership.joinedAt || new Date().toISOString();
@@ -225,8 +232,8 @@ export function MyCertificatesPage() {
       endDateEC: formatCalendarDate(issueDate, "ethiopic"),
     });
 
-    if (!result?.success || !result.certificate?.certificateNumber || !result.certificate?.verificationCode) {
-      throw new Error(result?.message || "The certificate was not confirmed by the official registry.");
+    if (!result?.success || !result.certificate?.status) {
+      throw new Error(result?.message || "The certificate request was not confirmed by the official registry.");
     }
 
     const issuedCertificate = {
@@ -239,7 +246,7 @@ export function MyCertificatesPage() {
       role: result.certificate.role || "Active Member",
       roleAm: "ንቁ አባል",
       joinedAt,
-      issueDate: result.certificate.issueDate || issueDate.toISOString(),
+      issueDate: result.certificate.issueDate,
     };
     setCertificates((current) => [
       issuedCertificate,
@@ -247,9 +254,15 @@ export function MyCertificatesPage() {
         (certificate) =>
           !(String(certificate.clubId) === String(clubId) &&
             certificate.role === issuedCertificate.role &&
-            certificate.status === "VALID")
+            certificate.status === issuedCertificate.status)
       ),
     ]);
+    if (issuedCertificate.status === "PENDING") {
+      toast.success("Certificate request submitted. It has not been released and is awaiting admin review.");
+      setNamePromptClub(null);
+      return;
+    }
+
     toast.success(result.isExisting ? "Your registered certificate is ready." : "Your certificate is registered.");
     setNamePromptClub(null);
     openCertificate(issuedCertificate, club, suppliedNameAm || user?.nameAm);
@@ -328,7 +341,7 @@ export function MyCertificatesPage() {
           <p className="text-sm font-semibold uppercase tracking-wide text-sky-700">Student records</p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">My Certificates</h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-600">
-            Check your club eligibility, register an official certificate, and print or verify it later.
+            Request club certificates and check whether an administrator has released them.
           </p>
         </div>
         <button
@@ -381,17 +394,17 @@ export function MyCertificatesPage() {
 
       <section className="space-y-3">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Your registered certificates</h2>
+          <h2 className="text-lg font-bold text-slate-900">Your certificate requests</h2>
           <p className="text-sm text-slate-600">
-            Your certificate records stay here even if your club membership changes.
+            Requests stay here. Certificates can be printed and verified only after an administrator releases them.
           </p>
         </div>
         {pageError ? null : certificates.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
             <Award className="mx-auto h-8 w-8 text-slate-400" />
-            <h3 className="mt-3 font-semibold text-slate-900">No certificates registered yet</h3>
+            <h3 className="mt-3 font-semibold text-slate-900">No certificate requests or releases yet</h3>
             <p className="mt-1 text-sm text-slate-600">
-              Certificates appear here after successful issuance by a club or when you generate one after meeting its eligibility requirements.
+              Certificates appear here after an administrator reviews and releases a club certificate request.
             </p>
           </div>
         ) : (
@@ -414,18 +427,29 @@ export function MyCertificatesPage() {
                       {certificate.clubName || club.name || "Club certificate"}
                     </h3>
                     <p className="text-sm text-slate-600">
-                      {certificate.role || "Certificate"} · Issued {formatDate(certificate.issueDate || certificate.createdAt)}
+                      {certificate.role || "Certificate"} · {certificate.status === "PENDING"
+                        ? `Requested ${formatDate(certificate.createdAt)}`
+                        : `Issued ${formatDate(certificate.issueDate || certificate.createdAt)}`}
                     </p>
-                    <p className="break-all font-mono text-xs text-slate-700">
-                      {certificate.certificateNumber}
-                    </p>
+                    {isValid && (
+                      <p className="break-all font-mono text-xs text-slate-700">
+                        {certificate.certificateNumber}
+                      </p>
+                    )}
                     <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${
                       isValid
                         ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-rose-200 bg-rose-50 text-rose-800"
+                        : certificate.status === "PENDING"
+                          ? "border-amber-200 bg-amber-50 text-amber-800"
+                          : "border-rose-200 bg-rose-50 text-rose-800"
                     }`}>
-                      {certificate.status}
+                      {certificate.status === "PENDING" ? "NOT RELEASED" : certificate.status}
                     </span>
+                    {certificate.status === "PENDING" && (
+                      <p className="text-sm text-amber-800">
+                        This certificate has not been released yet and is waiting for administrator review.
+                      </p>
+                    )}
                     {certificate.status === "REVOKED" && certificate.revokeReason && (
                       <p className="text-sm text-rose-700">Revocation reason: {certificate.revokeReason}</p>
                     )}
@@ -443,15 +467,17 @@ export function MyCertificatesPage() {
                         Print / Save PDF
                       </button>
                     )}
-                    <a
-                      href={getPublicVerificationUrl(certificate.certificateNumber)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                      Verify
-                    </a>
+                    {isValid && (
+                      <a
+                        href={getPublicVerificationUrl(certificate.certificateNumber)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                        Verify
+                      </a>
+                    )}
                   </div>
                 </article>
               );
@@ -463,7 +489,7 @@ export function MyCertificatesPage() {
       <section className="space-y-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Club certificates</h2>
-          <p className="text-sm text-slate-600">Eligibility is checked against the club’s current records when you generate.</p>
+          <p className="text-sm text-slate-600">Approved club members may request a certificate for administrator review.</p>
         </div>
 
         {approvedMemberships.length === 0 ? (
@@ -494,21 +520,28 @@ export function MyCertificatesPage() {
                         {club.category || "Club"} · {club.campus || "Main Campus"} · Member since {formatDate(entry.membership.joinedAt)}
                       </p>
                       {certificate ? (
-                        <p className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
-                          <CheckCircle className="h-4 w-4" />
-                          Valid Active Member certificate already registered
-                        </p>
+                        certificate.status === "PENDING" ? (
+                          <p className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-amber-800">
+                            <Clock3 className="h-4 w-4" />
+                            Certificate not released yet · awaiting admin review
+                          </p>
+                        ) : (
+                          <p className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
+                            <CheckCircle className="h-4 w-4" />
+                            Valid Active Member certificate already released
+                          </p>
+                        )
                       ) : check?.success && eligible ? (
                         <p className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
                           <CheckCircle className="h-4 w-4" />
-                          Eligible · {check.percentage}% attendance
+                          Ready to request certificate review
                         </p>
                       ) : check?.success ? (
                         <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-amber-800">
                           <Clock3 className="h-4 w-4" />
                           {check.certificateDownloadEnabled === false
-                            ? "Certificate issuance is currently disabled by this club."
-                            : `${check.percentage ?? 0}% attendance · ${check.required ?? 75}% required`}
+                            ? "Certificate requests are currently paused by this club."
+                            : "Certificate is not released yet."}
                         </p>
                       ) : check ? (
                         <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-rose-700">
@@ -529,7 +562,7 @@ export function MyCertificatesPage() {
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                         >
                           {isIssuing ? <Loader className="h-4 w-4 animate-spin" /> : <Award className="h-4 w-4" />}
-                          {isIssuing ? "Registering…" : "Generate certificate"}
+                          {isIssuing ? "Submitting…" : "Request certificate review"}
                         </button>
                       )}
                     </div>

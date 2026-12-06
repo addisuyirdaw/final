@@ -323,7 +323,7 @@ export function ClubDirectory({
           <p className="text-sm text-slate-500 mt-1">
             {hasActiveFilters
               ? "Try adjusting your search keywords, category, or campus filter."
-              : "No active student organizations are currently listed."}
+              : "No active student clubs are currently listed."}
           </p>
           {hasActiveFilters && (
             <button

@@ -53,6 +53,7 @@ const certificateSchema = new mongoose.Schema(
     // Student info (denormalised so the record is self-contained even if User is deleted)
     studentId: { type: String, required: true, index: true },   // User._id
     studentName: { type: String, required: true, trim: true },
+    studentNameAm: { type: String, trim: true },
     studentUsername: { type: String, trim: true },              // dbu + 8 digits
     studentDepartment: { type: String, trim: true },
     studentYear: { type: String, trim: true },
@@ -84,6 +85,9 @@ const certificateSchema = new mongoose.Schema(
     // Admin who issued this certificate
     issuedBy: { type: String },          // User._id of the admin
     issuedByName: { type: String },      // Name, for display
+    requestedBy: { type: String },
+    requestedByName: { type: String },
+    releasedAt: { type: Date },
 
     // Status lifecycle
     status: {

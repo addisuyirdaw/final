@@ -420,7 +420,7 @@ export const LeadershipManager = () => {
                     <h3 className="font-semibold text-gray-900">{position.label}</h3>
                     <p className="text-sm text-gray-600">{position.officialTitle}</p>
                     <p className="text-xs text-gray-500">
-                      {position.pageGroup} · priority {position.priority}
+                      {position.pageGroup}
                     </p>
                   </div>
                   {position.records.length === 0 ? (
@@ -441,11 +441,6 @@ export const LeadershipManager = () => {
                             {position.matchCount > 1 && (
                               <p className="rounded-lg bg-red-50 p-2 text-sm text-red-700">
                                 Multiple active records match this official position. Resolve duplicates in Team Manager before editing.
-                              </p>
-                            )}
-                            {Number(record.priority) !== Number(position.priority) && (
-                              <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-800">
-                                Current priority is {record.priority}; certificate issuance also requires priority {position.priority}. Use the approved signatory configuration workflow to correct it.
                               </p>
                             )}
                             <label className="block text-sm font-medium text-gray-700">

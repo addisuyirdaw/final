@@ -2802,6 +2802,10 @@ export function Clubs() {
         toast.dismiss(issueToast);
 
         const issuedCertificate = issueRes?.certificate;
+        if (issueRes?.success && issuedCertificate?.status === 'PENDING') {
+          toast.success('Certificate request submitted. It has not been released and is awaiting admin review.');
+          return;
+        }
         const issuedCertificateNumber =
           typeof issuedCertificate?.certificateNumber === 'string'
             ? issuedCertificate.certificateNumber.trim()

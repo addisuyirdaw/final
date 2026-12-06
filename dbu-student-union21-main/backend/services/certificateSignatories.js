@@ -89,7 +89,7 @@ async function validateCertificateSignatoryForManagement(
     pageGroup: position.pageGroup,
     isActive: true,
   })
-    .select('_id title priority')
+    .select('_id title')
     .lean();
   const exactMatches = activeRecords.filter((candidate) =>
     hasExactOfficialTitle(position, candidate)
@@ -115,13 +115,8 @@ const resolvePosition = (position, records, missing) => {
   );
 
   if (titleMatches.length === 0) {
-    const priorityOneRecords = records.filter(
-      (record) => Number(record.priority) === position.priority
-    );
     missing.push(
-      priorityOneRecords.length > 0
-        ? `The active ${position.pageGroup}, priority=${position.priority} position is claimed by a record with a different title; review the conflict and exact-title record before certificate issuance.`
-        : `No active ${position.label} record with exact title "${position.officialTitle}" is configured in pageGroup=${position.pageGroup}.`
+      `No active ${position.label} record with exact title "${position.officialTitle}" is configured in pageGroup=${position.pageGroup}.`
     );
     return null;
   }
@@ -132,31 +127,6 @@ const resolvePosition = (position, records, missing) => {
     return null;
   }
   const record = titleMatches[0];
-  const priorityOneRecords = records.filter(
-    (candidate) => Number(candidate.priority) === position.priority
-  );
-  if (
-    Number(record.priority) !== position.priority &&
-    priorityOneRecords.length > 0
-  ) {
-    missing.push(
-      `The active ${position.pageGroup}, priority=${position.priority} position is claimed by another record; resolve the competing official before certificate issuance.`
-    );
-    return null;
-  }
-  if (Number(record.priority) !== position.priority) {
-    missing.push(
-      `The active ${position.label} record has priority=${record.priority}, not ${position.priority}. Review and run the explicit certificate signatory configuration command before issuing certificates.`
-    );
-    return null;
-  }
-
-  if (priorityOneRecords.length > 1) {
-    missing.push(
-      `The ${position.pageGroup}, priority=${position.priority} position has competing active records; deactivate former or duplicate officials before certificate issuance.`
-    );
-    return null;
-  }
 
   const signer = {
     name: String(record.name || '').trim(),
@@ -188,7 +158,7 @@ async function resolveCurrentCertificateSignatories() {
         pageGroup: position.pageGroup,
         isActive: true,
       })
-        .select('name nameAm title titleAm signatureUrl priority')
+        .select('name nameAm title titleAm signatureUrl')
         .lean()
     )
   );
