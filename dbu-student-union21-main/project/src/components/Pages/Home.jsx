@@ -414,8 +414,19 @@ export const Home = () => {
             >
               <img
                 src={slide.imageUrl}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover object-center scale-105 blur-md opacity-60"
+                loading={idx === 0 ? "eager" : "lazy"}
+                onError={(e) => {
+                  e.target.onerror = null;
+                  e.target.src = "/images/main_campus_entrance.png";
+                }}
+              />
+              <img
+                src={slide.imageUrl}
                 alt={slide.title || slide.caption || "DBU Student Union"}
-                className="w-full h-full object-cover object-center"
+                className="absolute inset-0 w-full h-full object-contain object-right"
                 loading={idx === 0 ? "eager" : "lazy"}
                 onError={(e) => {
                   e.target.onerror = null;
@@ -581,14 +592,25 @@ export const Home = () => {
                 >
                   <div className="aspect-[16/9] w-full bg-[#0B2240] overflow-hidden relative">
                     {item.image ? (
-                      <img
-                        src={resolveAssetUrl(item.image)}
-                        alt={item.title}
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          e.target.style.display = "none";
-                        }}
-                      />
+                      <>
+                        <img
+                          src={resolveAssetUrl(item.image)}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute inset-0 w-full h-full object-cover scale-105 blur-md opacity-60"
+                          onError={(e) => {
+                            e.target.style.display = "none";
+                          }}
+                        />
+                        <img
+                          src={resolveAssetUrl(item.image)}
+                          alt={item.title}
+                          className="absolute inset-0 w-full h-full object-contain"
+                          onError={(e) => {
+                            e.target.style.display = "none";
+                          }}
+                        />
+                      </>
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#0B2240] to-[#13345D]">
                         <img
@@ -1014,7 +1036,7 @@ export const Home = () => {
                 <img
                   src={resolveAssetUrl(selectedDirective.image)}
                   alt={selectedDirective.title}
-                  className="w-full h-56 object-cover rounded-lg border border-slate-200"
+                  className="w-full h-[min(50vh,24rem)] object-contain bg-slate-100 rounded-lg border border-slate-200"
                 />
               )}
               <div className="text-xs text-slate-500">
@@ -1047,7 +1069,7 @@ export const Home = () => {
                 <img
                   src={resolveAssetUrl(selectedAnnouncement.image)}
                   alt={selectedAnnouncement.title}
-                  className="w-full h-56 object-cover rounded-lg border border-slate-200"
+                  className="w-full h-[min(50vh,24rem)] object-contain bg-slate-100 rounded-lg border border-slate-200"
                 />
               )}
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">

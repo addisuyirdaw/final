@@ -3,6 +3,9 @@ const mongoose = require('mongoose');
 const staffSchema = new mongoose.Schema({
   name: { type: String, required: true },
   title: { type: String, required: true },
+  nameAm: { type: String, trim: true },
+  titleAm: { type: String, trim: true },
+  signatureUrl: { type: String, trim: true },
   pageGroup: {
     type: String,
     required: true,

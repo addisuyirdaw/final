@@ -11,6 +11,25 @@ const counterSchema = new mongoose.Schema({
 });
 const Counter = mongoose.model('CertCounter', counterSchema);
 
+const signatorySnapshotSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    nameAm: { type: String, required: true, trim: true },
+    title: { type: String, required: true, trim: true },
+    titleAm: { type: String, required: true, trim: true },
+    signatureUrl: { type: String, required: true, trim: true },
+  },
+  { _id: false }
+);
+
+const signatoriesSnapshotSchema = new mongoose.Schema(
+  {
+    president: { type: signatorySnapshotSchema, required: true },
+    studentDean: { type: signatorySnapshotSchema, required: true },
+  },
+  { _id: false }
+);
+
 // ─────────────────────────────────────────────
 // Certificate Schema
 // ─────────────────────────────────────────────
@@ -57,6 +76,10 @@ const certificateSchema = new mongoose.Schema(
     endDateGC: { type: String },
     startDateEC: { type: String },
     endDateEC: { type: String },
+
+    // Immutable-at-issuance official signatory data for historical reprints
+    signatories: { type: signatoriesSnapshotSchema },
+    signatoriesHash: { type: String, select: false },
 
     // Admin who issued this certificate
     issuedBy: { type: String },          // User._id of the admin
@@ -124,19 +147,45 @@ certificateSchema.statics.computeHash = function (certNumber, studentId, clubId,
 };
 
 /**
+ * Authenticate the immutable signatory snapshot without changing the existing
+ * certificate HMAC payload used by historical records.
+ */
+certificateSchema.statics.computeSignatoriesHash = function (signatories) {
+  const secret = process.env.CERTIFICATE_HMAC_SECRET;
+  if (!secret) throw new Error('CERTIFICATE_HMAC_SECRET is not set in environment');
+
+  const normalizeSigner = (signer) => ({
+    name: signer.name,
+    nameAm: signer.nameAm,
+    title: signer.title,
+    titleAm: signer.titleAm,
+    signatureUrl: signer.signatureUrl,
+  });
+  const payload = JSON.stringify({
+    president: normalizeSigner(signatories.president),
+    studentDean: normalizeSigner(signatories.studentDean),
+  });
+  return crypto.createHmac('sha256', secret).update(`signatories-v1|${payload}`).digest('hex');
+};
+
+/**
  * Verify the stored hash against the live fields.
  * Returns true if the certificate has not been tampered with.
  */
 certificateSchema.methods.verifyIntegrity = function () {
   try {
-    const expected = mongoose.model('Certificate').computeHash(
+    const Certificate = mongoose.model('Certificate');
+    const expected = Certificate.computeHash(
       this.certificateNumber,
       this.studentId,
       this.clubId,
       this.role,
       this.issueDate
     );
-    return expected === this.verificationHash;
+    if (expected !== this.verificationHash) return false;
+    if (!this.signatories) return true;
+    if (!this.signatoriesHash) return false;
+    return Certificate.computeSignatoriesHash(this.signatories) === this.signatoriesHash;
   } catch {
     return false;
   }

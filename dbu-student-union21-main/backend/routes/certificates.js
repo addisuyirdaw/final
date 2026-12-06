@@ -5,6 +5,7 @@ const Certificate = require('../models/Certificate');
 const User = require('../models/User');
 const Club = require('../models/Club');
 const SystemConfig = require('../models/SystemConfig');
+const { resolveCurrentCertificateSignatories } = require('../services/certificateSignatories');
 const {
   protect,
   adminOnly,
@@ -186,13 +187,14 @@ router.post('/issue', protect, async (req, res) => {
           verificationCode: existing.verificationCode,
           status: existing.status,
           issueDate: existing.issueDate,
-          studentName: existing.studentName,
+          studentName: canonicalStudentName,
           clubName: existing.clubName,
           role: existing.role,
           startDateGC: existing.startDateGC,
           endDateGC: existing.endDateGC,
           startDateEC: existing.startDateEC,
           endDateEC: existing.endDateEC,
+          signatories: existing.signatories,
         },
       });
     }
@@ -201,6 +203,15 @@ router.post('/issue', protect, async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'Certificate issuance is currently paused for this club.',
+      });
+    }
+
+    const signatoryResolution = await resolveCurrentCertificateSignatories();
+    if (!signatoryResolution.signatories) {
+      return res.status(409).json({
+        success: false,
+        message: 'Certificate issuance is blocked because official signatory records are incomplete or ambiguous.',
+        missing: signatoryResolution.missing,
       });
     }
 
@@ -217,6 +228,7 @@ router.post('/issue', protect, async (req, res) => {
       String(role).trim(),
       issueDate
     );
+    const signatoriesHash = Certificate.computeSignatoriesHash(signatoryResolution.signatories);
 
     const cert = await Certificate.create({
       certificateNumber,
@@ -238,6 +250,8 @@ router.post('/issue', protect, async (req, res) => {
       endDateGC,
       startDateEC,
       endDateEC,
+      signatories: signatoryResolution.signatories,
+      signatoriesHash,
       issuedBy: req.user._id?.toString() || req.user.id?.toString(),
       issuedByName: req.user.name,
       verificationHash,
@@ -258,6 +272,7 @@ router.post('/issue', protect, async (req, res) => {
         endDateGC: cert.endDateGC,
         startDateEC: cert.startDateEC,
         endDateEC: cert.endDateEC,
+        signatories: cert.signatories,
       },
     });
   } catch (err) {
@@ -286,7 +301,7 @@ router.get('/verify/:certNumber', async (req, res) => {
 
     const cert = await Certificate.findOne({
       certificateNumber: certNumber.trim().toUpperCase(),
-    });
+    }).select('+signatoriesHash');
 
     if (!cert) {
       return res.status(404).json({
@@ -338,6 +353,7 @@ router.get('/verify/:certNumber', async (req, res) => {
         issueDate: cert.issueDate,
         startDateGC: cert.startDateGC,
         endDateGC: cert.endDateGC,
+        signatories: cert.signatories,
         issuedByName: cert.issuedByName,
         status: cert.status,
         revokeReason: cert.status === 'REVOKED' ? cert.revokeReason : undefined,
@@ -374,7 +390,7 @@ router.get('/', protect, adminOnly, async (req, res) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [certs, total] = await Promise.all([
       Certificate.find(query)
-        .select('-verificationHash')   // never expose the hash
+        .select('-verificationHash -signatoriesHash')   // never expose integrity hashes
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit)),
@@ -411,7 +427,7 @@ router.get('/student/:studentId', protect, async (req, res) => {
     }
 
     const certs = await Certificate.find({ studentId })
-      .select('-verificationHash')
+      .select('-verificationHash -signatoriesHash')
       .sort({ createdAt: -1 });
 
     return res.status(200).json({ success: true, certificates: certs });
