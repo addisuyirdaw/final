@@ -22,6 +22,9 @@ export const Union = () => {
   const [formData, setFormData] = useState({
     name: "",
     title: "",
+    nameAm: "",
+    titleAm: "",
+    signatureUrl: "",
     department: "",
     background: "",
     responsibility: "",
@@ -92,6 +95,9 @@ export const Union = () => {
     setFormData({
       name: "",
       title: "",
+      nameAm: "",
+      titleAm: "",
+      signatureUrl: "",
       department: "",
       background: "",
       responsibility: "",
@@ -108,6 +114,9 @@ export const Union = () => {
     setFormData({
       name: profile.name,
       title: profile.title,
+      nameAm: profile.nameAm || "",
+      titleAm: profile.titleAm || "",
+      signatureUrl: profile.signatureUrl || "",
       department: profile.department || "",
       background: profile.background || "",
       responsibility: profile.responsibility || "",
@@ -156,6 +165,9 @@ export const Union = () => {
       const data = new FormData();
       data.append("name", formData.name);
       data.append("title", formData.title);
+      data.append("nameAm", formData.nameAm);
+      data.append("titleAm", formData.titleAm);
+      data.append("signatureUrl", formData.signatureUrl);
       data.append("department", formData.department);
       data.append("background", formData.background);
       data.append("responsibility", formData.responsibility);
@@ -471,6 +483,51 @@ export const Union = () => {
                         className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-800"
                         placeholder="e.g. Student Union President"
                       />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-bold text-gray-700 mb-1">
+                        Amharic Registered Name {formData.priority === 1 ? "*" : ""}
+                      </label>
+                      <input
+                        type="text"
+                        required={formData.priority === 1}
+                        value={formData.nameAm}
+                        onChange={(e) => setFormData({ ...formData, nameAm: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-800"
+                        placeholder="Enter the registered name in Amharic"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-bold text-gray-700 mb-1">
+                        Official Title in Amharic {formData.priority === 1 ? "*" : ""}
+                      </label>
+                      <input
+                        type="text"
+                        required={formData.priority === 1}
+                        value={formData.titleAm}
+                        onChange={(e) => setFormData({ ...formData, titleAm: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-800"
+                        placeholder="Enter the official title in Amharic"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-bold text-gray-700 mb-1">
+                        Authorized Signature Image URL/Path {formData.priority === 1 ? "*" : ""}
+                      </label>
+                      <input
+                        type="text"
+                        required={formData.priority === 1}
+                        value={formData.signatureUrl}
+                        onChange={(e) => setFormData({ ...formData, signatureUrl: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-800"
+                        placeholder="Paste the configured authorized signature URL or path"
+                      />
+                      <p className="mt-1 text-xs text-gray-500">
+                        Use only the authorized signature asset; profile photos are not accepted as signatures.
+                      </p>
                     </div>
 
                     <div>

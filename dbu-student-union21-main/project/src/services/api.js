@@ -1165,16 +1165,15 @@ class ApiService {
     return [];
   }
 
-  /** Fetch the Student Service Dean (priority=1 in student_services group) */
-  async getStudentServiceDean() {
+  /** Fetch active staff records from the Student Services directory. */
+  async getStudentServiceOfficers() {
     const res = await this.request('/leadership/group/student_services');
     if (res?.success && Array.isArray(res.profiles)) {
-      const active = res.profiles.filter(p => p.isActive !== false);
-      return active.find(p => p.priority === 1) || 
-             active.find(p => p.title?.toLowerCase().includes('dean')) ||
-             active[0] || null;
+      return res.profiles
+        .filter(p => p.isActive !== false)
+        .sort((a, b) => (a.priority || 99) - (b.priority || 99));
     }
-    return null;
+    return [];
   }
 
   // ── System Configuration ──────────────────────────────────────────────────
@@ -1207,10 +1206,18 @@ class ApiService {
    * Requires authentication — the backend uses the logged-in user as issuedBy.
    */
   async issueCertificate(payload) {
-    return this.request('/certificates/issue', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    try {
+      return await this.request('/certificates/issue', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      const missing = error?.response?.data?.missing;
+      if (Array.isArray(missing) && missing.length > 0) {
+        error.message = `${error.message}: ${missing.join('; ')}`;
+      }
+      throw error;
+    }
   }
 
   /**

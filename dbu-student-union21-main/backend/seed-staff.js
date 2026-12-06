@@ -51,17 +51,6 @@ const staffMembers = [
   },
   // Student Union
   {
-    name: "Kirkos Ashebir",
-    title: "Student Union President",
-    pageGroup: "student_union",
-    department: "Executive Committee",
-    background: "Elected student leader advocating for academic excellence and campus inclusion. Committed to representing every student's voice across all university bodies.",
-    responsibility: "Represents the student body in senate meetings, leads union assemblies, and coordinates activities across all student union committees.",
-    imageUrl: "/uploads/leadership/placeholder.png",
-    order: 1,
-    isActive: true
-  },
-  {
     name: "Kalkidan Tsegaye",
     title: "Secretary",
     pageGroup: "student_union",

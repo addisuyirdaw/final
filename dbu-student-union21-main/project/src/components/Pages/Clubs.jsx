@@ -9,6 +9,7 @@ import { useNotifications } from "../../contexts/NotificationContext";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import { getPublicVerificationUrl } from "../../utils/verification";
+import { resolveCertificateSignatories } from "../../utils/certificateSignatories";
 import bookingLogo from "../../assets/club-logos/booking.png";
 import careerLogo from "../../assets/club-logos/career.png";
 import truthLogo from "../../assets/club-logos/truth.png";
@@ -2172,7 +2173,7 @@ export function Clubs() {
   const [checkingIn, setCheckingIn] = useState(false);
   const [eligibleData, setEligibleData] = useState(null);
   const [suOfficers, setSuOfficers] = useState([]);
-  const [deanOfficer, setDeanOfficer] = useState(null);
+  const [serviceOfficers, setServiceOfficers] = useState([]);
   const [certRules, setCertRules] = useState({
     graduationYearRequired: true,
     activeMemberRequired: true,
@@ -2548,41 +2549,45 @@ export function Clubs() {
     const userId = (customData && customData.userId) ? customData.userId : (user?._id || user?.id || "");
     const isRep = data.isRepresentative || data.role === 'president';
     const isSample = !!data.isSample;
+    const recipientAmName =
+      data.studentNameAm ||
+      data.nameAm ||
+      (String(userId) === String(user?._id || user?.id) ? user?.nameAm : "");
+    if (!isSample && (!recipientAmName || !/[ሀ-ፐ]/.test(recipientAmName))) {
+      setMissingAmharicNamePrompt({ data, userId });
+      setMissingAmharicNameInput("");
+      return;
+    }
 
     // ── Dynamic Signatories from Live Backend Data ──────────────────────────
-    const presidentOfficer = suOfficers.find(o => o.priority === 1) ||
-                             suOfficers.find(o => o.title?.toLowerCase().includes('president')) ||
-                             suOfficers[0];
-    const presidentName    = presidentOfficer?.name  || 'Kirkos Ashebir';
-    const presidentTitleAm = 'የተማሪዎች ሕብረት ፕሬዝዳንት';
-    const presidentTitleEn = presidentOfficer?.title || 'Student Union President';
-    // Use the official signature image from api.dbu.edu (not the profile photo)
-    const presidentSigUrl  = 'https://api.dbu.edu/assets/signatures/union_pres.png';
-
-    const dean      = deanOfficer;
-    const deanName  = dean?.name  || 'Giziew Fetene';
-    const deanNameAm = 'ጊዘው ፈጠነ';
-    const deanTitleAm = 'የተማሪዎች አገልግሎት ዲን';
-    const deanTitleEn = dean?.title || 'Student Service Dean';
-    // Use the official signature image from api.dbu.edu (not the profile photo)
-    const deanSigUrl  = 'https://api.dbu.edu/assets/signatures/student_dean.png';
+    const { signatories, missing: missingSignatories } = resolveCertificateSignatories(
+      suOfficers,
+      serviceOfficers
+    );
+    if (!isSample && !signatories) {
+      toast.error(`Certificate issuance is unavailable: ${missingSignatories.join("; ")}.`);
+      return;
+    }
 
     // ── Dynamic Dates (start = club join date, end = certificate issue date) ─
     // Ethiopian calendar converter
-    const toEthiopian = (jsDate) => {
-      const d = new Date(jsDate);
-      // Offset between Gregorian and Ethiopian epoch
-      const etYear  = d.getFullYear() - (d.getMonth() >= 8 ? 7 : 8);
-      // Approximate Ethiopian month (simplified; good enough for certificates)
-      const etMonth = ((d.getMonth() + 9) % 12) + 1;
-      const etDay   = d.getDate();
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${pad(etDay)}/${pad(etMonth)}/${etYear}`;
-    };
-
-    const startJs  = data.joinedAt  ? new Date(data.joinedAt)  : (selectedClubDetails?.createdAt ? new Date(selectedClubDetails.createdAt) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
-    const endJs    = data.printDate ? new Date(data.printDate) : new Date();
-    const fmtGC = (d) => `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
+    const startJs = new Date(data.joinedAt || selectedClubDetails?.createdAt || "");
+    const endJs = new Date(data.printDate || new Date());
+    if (Number.isNaN(startJs.getTime()) || Number.isNaN(endJs.getTime())) {
+      toast.error("The certificate service dates are unavailable; no certificate was issued.");
+      return;
+    }
+    const formatDate = (date, calendar) =>
+      Number.isNaN(date.getTime())
+        ? ""
+        : new Intl.DateTimeFormat(
+            calendar === "ethiopic" ? "am-ET-u-ca-ethiopic" : "en-GB-u-ca-gregory",
+            {
+            day: "2-digit",
+            month: calendar === "ethiopic" ? "long" : "2-digit",
+            year: "numeric",
+            }
+          ).format(date);
 
     // ── Role labels ────────────────────────────────────────────────────────
     const studentRoleEn = isSample ? 'Active Member' : (isRep ? 'Club Representative' : 'Active Member');
@@ -2661,7 +2666,7 @@ export function Clubs() {
         if (key.includes(k)) return v;
       }
       // Generic fallback: just append "ክለብ" if not already Amharic-suffixed
-      return key.endsWith('ክለብ') ? enName : `${enName} ክለብ`;
+      return /[ሀ-ፐ]/.test(enName) ? enName : '';
     };
 
     // ── Translate any English or transliterated club name to its canonical English equivalent ──
@@ -2744,14 +2749,19 @@ export function Clubs() {
     };
 
     // ── Build the universal JSON schema for CertificateTemplate ───────────
-    const rawClubName = data.clubName || selectedClubDetails?.name || 'Student Union Club';
-    const clubNameEn  = getClubEnglishName(rawClubName);
-    const clubNameAm  = data.clubNameAm || selectedClubDetails?.nameAm || getClubAmharicName(rawClubName);
+    const rawClubName = String(data.clubName || selectedClubDetails?.name || "").trim();
+    const clubNameEn = isSample && rawClubName ? getClubEnglishName(rawClubName) : rawClubName;
+    const clubNameAm = String(data.clubNameAm || selectedClubDetails?.nameAm || "").trim() ||
+      (isSample && rawClubName ? getClubAmharicName(rawClubName) : "");
+    if (!isSample && (!clubNameEn || !clubNameAm)) {
+      toast.error("The club's official English and Amharic names must both be configured before issuing a certificate.");
+      return;
+    }
 
-    const startDateGC = `${fmtGC(startJs)} G.C`;
-    const endDateGC   = `${fmtGC(endJs)} G.C`;
-    const startDateEC = `${toEthiopian(startJs)} ዓ.ም`;
-    const endDateEC   = `${toEthiopian(endJs)} ዓ.ም`;
+    const startDateGC = `${formatDate(startJs, "gregory")} G.C`;
+    const endDateGC = `${formatDate(endJs, "gregory")} G.C`;
+    const startDateEC = `${formatDate(startJs, "ethiopic")} ዓ.ም`;
+    const endDateEC = `${formatDate(endJs, "ethiopic")} ዓ.ም`;
 
     // ── Persist to database (idempotent — returns existing if already issued) ──
     // For sample/preview certificates we skip the DB call
@@ -2759,6 +2769,8 @@ export function Clubs() {
     let verifyCode   = '';
     let verifyUrl    = '';
     let certificateIssueDate = '';
+    let canonicalRecipientName = data.studentName || data.name || "";
+    let certificateSignatories = isSample ? null : signatories;
 
     if (!isSample) {
       if (certificateIssuanceInProgress.current) {
@@ -2798,23 +2810,28 @@ export function Clubs() {
           typeof issuedCertificate?.verificationCode === 'string'
             ? issuedCertificate.verificationCode.trim()
             : '';
+        const issuedSignatories = issuedCertificate?.signatories;
 
         if (
           issueRes?.success &&
           issuedCertificateNumber &&
-          issuedVerificationCode
+          issuedVerificationCode &&
+          issuedSignatories?.president &&
+          issuedSignatories?.studentDean
         ) {
           certNumber = issuedCertificateNumber;
           verifyCode = issuedVerificationCode;
           verifyUrl  = getPublicVerificationUrl(certNumber);
           certificateIssueDate = issuedCertificate.issueDate || '';
+          canonicalRecipientName = issuedCertificate.studentName || canonicalRecipientName;
+          certificateSignatories = issuedSignatories;
           if (issueRes.isExisting) {
             toast.success('Certificate retrieved from official registry.');
           } else {
             toast.success('Certificate registered in official DBU database.');
           }
         } else {
-          toast.error('Could not register the certificate. No certificate was generated.');
+          toast.error(issueRes?.message || 'The certificate registry did not provide its official signatory snapshot.');
           return;
         }
       } catch (issueErr) {
@@ -2831,14 +2848,9 @@ export function Clubs() {
       }
     }
 
-    const recipientEnName = data.studentName || data.name || user?.name || '_______________';
-    let recipientAmName = data.studentNameAm || data.nameAm || user?.nameAm;
-    if (!recipientAmName || !/[ሀ-ፐ]/.test(recipientAmName)) {
-      setMissingAmharicNamePrompt({ data, userId: data.userId || user?._id || user?.id });
-      setMissingAmharicNameInput("");
-      return;
-    }
-
+    const recipientEnName = isSample
+      ? canonicalRecipientName || user?.name || ""
+      : canonicalRecipientName;
     const certPayload = {
       certificate_id:    certNumber,
       isSample,
@@ -2848,7 +2860,7 @@ export function Clubs() {
       recipient_name_en: recipientEnName,
       recipient_name_am: recipientAmName,
 
-      // Dynamic Club Variables — proper bilingual names for all 12+ clubs
+      // Keep club names sourced from their separate English and Amharic fields
       club_name_en: clubNameEn,
       club_name_am: clubNameAm,
 
@@ -2861,24 +2873,24 @@ export function Clubs() {
       start_date_ec: startDateEC,
       end_date_ec:   endDateEC,
 
-      university_logo_url: 'https://api.dbu.edu/assets/logo.png',
+      university_logo_url: '',
 
       roles: {
         left_slot: {
-          title_en:        presidentTitleEn,
-          title_am:        presidentTitleAm,
-          current_name_en: presidentName,
-          current_name_am: presidentName,
-          signature_url:   presidentSigUrl,
+          title_en:        certificateSignatories?.president.title || "",
+          title_am:        certificateSignatories?.president.titleAm || "",
+          current_name_en: certificateSignatories?.president.name || "",
+          current_name_am: certificateSignatories?.president.nameAm || "",
+          signature_url:   certificateSignatories?.president.signatureUrl || "",
         },
         right_slot: {
-          title_en:        deanTitleEn,
-          title_am:        deanTitleAm,
-          current_name_en: deanName,
-          current_name_am: deanNameAm,
-          signature_url:   deanSigUrl,
+          title_en:        certificateSignatories?.studentDean.title || "",
+          title_am:        certificateSignatories?.studentDean.titleAm || "",
+          current_name_en: certificateSignatories?.studentDean.name || "",
+          current_name_am: certificateSignatories?.studentDean.nameAm || "",
+          signature_url:   certificateSignatories?.studentDean.signatureUrl || "",
         },
-        official_seal_url: null, // Set to your actual stamp URL when available
+        official_seal_url: null,
       }
     };
 
@@ -3080,10 +3092,10 @@ export function Clubs() {
     try {
       const [officers, dean] = await Promise.all([
         apiService.getStudentUnionOfficers(),
-        apiService.getStudentServiceDean()
+        apiService.getStudentServiceOfficers()
       ]);
       if (officers && officers.length > 0) setSuOfficers(officers);
-      if (dean) setDeanOfficer(dean);
+      if (dean && dean.length > 0) setServiceOfficers(dean);
     } catch (err) {
       console.error("Failed to fetch Student Union Officers:", err);
     }

@@ -15,6 +15,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { apiService } from "../../services/api";
 import { CertificateTemplate } from "../CertificateTemplate";
 import { getPublicVerificationUrl } from "../../utils/verification";
+import { resolveCertificateSignatories } from "../../utils/certificateSignatories";
 
 const formatDate = (date) => {
   if (!date) return "—";
@@ -25,9 +26,10 @@ const formatDate = (date) => {
 const formatCalendarDate = (date, calendar) => {
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) return "";
-  return new Intl.DateTimeFormat(`en-GB-u-ca-${calendar}`, {
+  const isEthiopic = calendar === "ethiopic";
+  return new Intl.DateTimeFormat(isEthiopic ? "am-ET-u-ca-ethiopic" : "en-GB-u-ca-gregory", {
     day: "2-digit",
-    month: "2-digit",
+    month: isEthiopic ? "long" : "2-digit",
     year: "numeric",
   }).format(parsed);
 };
@@ -109,15 +111,16 @@ export function MyCertificatesPage() {
     let active = true;
     Promise.all([
       apiService.getStudentUnionOfficers(),
-      apiService.getStudentServiceDean(),
-    ]).then(([officers, dean]) => {
-      const president = officers.find((officer) => officer.priority === 1) ||
-        officers.find((officer) => officer.title?.toLowerCase().includes("president")) ||
-        officers[0];
-      if (!president?.name || !dean?.name) {
-        throw new Error("Current certificate signatories are not configured.");
+      apiService.getStudentServiceOfficers(),
+    ]).then(([unionRecords, servicesRecords]) => {
+      const { signatories, missing } = resolveCertificateSignatories(
+        unionRecords,
+        servicesRecords
+      );
+      if (!signatories) {
+        throw new Error(`Certificate printing is unavailable: ${missing.join("; ")}.`);
       }
-      if (active) setCertificateSigners({ president, dean });
+      if (active) setCertificateSigners(signatories);
     }).catch((error) => {
       if (active) setSignerError(error.message || "Certificate signatories could not be loaded.");
     });
@@ -139,8 +142,18 @@ export function MyCertificatesPage() {
       toast.error("This certificate is missing official registry details and cannot be printed.");
       return;
     }
-    if (!certificateSigners) {
-      toast.error(signerError || "Official certificate signatories are not available.");
+    const signatories = certificate.signatories;
+    if (!signatories?.president || !signatories?.studentDean) {
+      toast.error("This certificate has no saved signatory snapshot and cannot be printed safely.");
+      return;
+    }
+    if (!recipientNameAm || !/[ሀ-ፐ]/.test(recipientNameAm)) {
+      toast.error("Add your registered Amharic name to your profile before printing this certificate.");
+      return;
+    }
+    const clubNameAm = certificate.clubNameAm || club.nameAm || "";
+    if (!/[ሀ-ፐ]/.test(clubNameAm)) {
+      toast.error("The club's official Amharic name is not configured; this certificate cannot be printed.");
       return;
     }
 
@@ -151,12 +164,12 @@ export function MyCertificatesPage() {
       issue_date: issuedAt,
       verification_code: certificate.verificationCode,
       verification_url: getPublicVerificationUrl(certificate.certificateNumber),
-      recipient_name_en: certificate.studentName || user?.name || "",
-      recipient_name_am: recipientNameAm || certificate.studentName || "",
+      recipient_name_en: user?.name || certificate.studentName || "",
+      recipient_name_am: recipientNameAm,
       club_name_en: certificate.clubName || club.name || "",
-      club_name_am: certificate.clubNameAm || club.nameAm || club.name || "",
+      club_name_am: clubNameAm,
       student_role_en: certificate.role,
-      student_role_am: certificate.roleAm || "ንቁ አባል",
+      student_role_am: certificate.roleAm || "",
       start_date_gc: certificate.startDateGC || formatDate(certificate.joinedAt),
       end_date_gc: certificate.endDateGC || formatDate(issuedAt),
       start_date_ec: certificate.startDateEC || formatCalendarDate(certificate.joinedAt, "ethiopic"),
@@ -164,18 +177,18 @@ export function MyCertificatesPage() {
       university_logo_url: "https://api.dbu.edu/assets/logo.png",
       roles: {
         left_slot: {
-          title_en: certificateSigners.president.title || "Student Union President",
-          title_am: "የተማሪዎች ሕብረት ፕሬዝዳንት",
-          current_name_en: certificateSigners.president.name,
-          current_name_am: certificateSigners.president.nameAm || "ኪርኮስ አሸብር",
-          signature_url: "https://api.dbu.edu/assets/signatures/union_pres.png",
+          title_en: signatories.president.title,
+          title_am: signatories.president.titleAm,
+          current_name_en: signatories.president.name,
+          current_name_am: signatories.president.nameAm,
+          signature_url: signatories.president.signatureUrl,
         },
         right_slot: {
-          title_en: certificateSigners.dean.title || "Student Service Dean",
-          title_am: "የተማሪዎች አገልግሎት ዲን",
-          current_name_en: certificateSigners.dean.name,
-          current_name_am: certificateSigners.dean.nameAm || "ጊዘው ፈጠነ",
-          signature_url: "https://api.dbu.edu/assets/signatures/student_dean.png",
+          title_en: signatories.studentDean.title,
+          title_am: signatories.studentDean.titleAm,
+          current_name_en: signatories.studentDean.name,
+          current_name_am: signatories.studentDean.nameAm,
+          signature_url: signatories.studentDean.signatureUrl,
         },
       },
     });
@@ -185,6 +198,10 @@ export function MyCertificatesPage() {
     const club = entry.club;
     const membership = entry.membership;
     const clubId = club?._id || club?.id;
+    const clubNameAm = String(club?.nameAm || "").trim();
+    if (!/[ሀ-ፐ]/.test(clubNameAm)) {
+      throw new Error("The club's official Amharic name is not configured; no certificate was issued.");
+    }
     const eligibilityResponse = await apiService.verifyCertificateEligibility(clubId);
     if (!eligibilityResponse?.success || !eligibilityResponse.eligible) {
       const attendanceMessage = eligibilityResponse?.percentage != null
@@ -200,7 +217,7 @@ export function MyCertificatesPage() {
       clubId,
       role: "Active Member",
       roleAm: "ንቁ አባል",
-      clubNameAm: club.nameAm || club.name,
+      clubNameAm,
       joinedAt,
       startDateGC: formatDate(joinedAt),
       endDateGC: formatDate(issueDate),
@@ -215,10 +232,10 @@ export function MyCertificatesPage() {
     const issuedCertificate = {
       ...result.certificate,
       studentId,
-      studentName: result.certificate.studentName || user?.name,
+      studentName: result.certificate.studentName,
       clubId,
       clubName: result.certificate.clubName || club.name,
-      clubNameAm: club.nameAm || club.name,
+      clubNameAm,
       role: result.certificate.role || "Active Member",
       roleAm: "ንቁ አባል",
       joinedAt,
@@ -244,6 +261,10 @@ export function MyCertificatesPage() {
 
   const handleIssueClick = async (entry) => {
     if (issuanceInProgress.current) return;
+    if (!certificateSigners) {
+      toast.error(signerError || "Official certificate signatories are not available.");
+      return;
+    }
     const clubId = entry.club?._id || entry.club?.id;
     if (!user?.nameAm || !/[ሀ-ፐ]/.test(user.nameAm)) {
       setNamePromptClub(entry);
@@ -333,7 +354,7 @@ export function MyCertificatesPage() {
       {signerError && (
         <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p>Certificates can still be registered and verified, but printing is unavailable until the university updates its signatory records.</p>
+          <p>{signerError} New certificate issuance is blocked until the official records are corrected. Certificates with saved signatory snapshots remain printable.</p>
         </div>
       )}
 
@@ -377,6 +398,9 @@ export function MyCertificatesPage() {
           <div className="space-y-3">
             {certificates.map((certificate) => {
               const isValid = certificate.status === "VALID";
+              const hasSignatorySnapshot = Boolean(
+                certificate.signatories?.president && certificate.signatories?.studentDean
+              );
               const club = memberships.find(
                 (entry) => String(entry.club?._id || entry.club?.id) === String(certificate.clubId)
               )?.club || {};
@@ -411,8 +435,8 @@ export function MyCertificatesPage() {
                       <button
                         type="button"
                         onClick={() => openCertificate(certificate, club)}
-                        disabled={!certificateSigners}
-                        title={!certificateSigners ? "Official signatory details are unavailable" : undefined}
+                        disabled={!hasSignatorySnapshot}
+                        title={!hasSignatorySnapshot ? "This historical certificate has no saved signatory snapshot" : undefined}
                         className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                       >
                         <Award className="h-4 w-4" />

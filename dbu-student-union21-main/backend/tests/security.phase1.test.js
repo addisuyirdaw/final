@@ -18,6 +18,8 @@ jest.mock('../utils/emailService', () => ({
 const app = require('../server');
 const User = require('../models/User');
 const Club = require('../models/Club');
+const Staff = require('../models/Staff');
+const Certificate = require('../models/Certificate');
 const SystemConfig = require('../models/SystemConfig');
 const emailService = require('../utils/emailService');
 
@@ -88,6 +90,7 @@ beforeEach(async () => {
 
   studentUser = await User.create({
     name: 'Regular Student',
+    nameAm: 'ሬጉላር ተማሪ',
     username: 'dbu20000002',
     email: 'student1@dbu.edu.et',
     password: hashedPassword,
@@ -153,6 +156,45 @@ beforeEach(async () => {
       },
     ],
   });
+
+  await Staff.create([
+    {
+      name: 'Test Union Official',
+      nameAm: 'የሕብረት ፈተና ባለሥልጣን',
+      title: 'Test Union Position',
+      titleAm: 'የሕብረት የፈተና ማዕረግ',
+      signatureUrl: '/test-assets/union-signature.png',
+      pageGroup: 'student_union',
+      priority: 1,
+      department: 'Test',
+      background: 'Test fixture',
+      responsibility: 'Test fixture',
+      isActive: true,
+    },
+    {
+      name: 'Test Vice President',
+      title: 'Test Vice President Position',
+      pageGroup: 'student_union',
+      priority: 2,
+      department: 'Test',
+      background: 'Test fixture',
+      responsibility: 'Test fixture',
+      isActive: true,
+    },
+    {
+      name: 'Test Services Official',
+      nameAm: 'የአገልግሎት ፈተና ባለሥልጣን',
+      title: 'Test Services Position',
+      titleAm: 'የአገልግሎት የፈተና ማዕረግ',
+      signatureUrl: '/test-assets/services-signature.png',
+      pageGroup: 'student_services',
+      priority: 1,
+      department: 'Test',
+      background: 'Test fixture',
+      responsibility: 'Test fixture',
+      isActive: true,
+    },
+  ]);
 
   adminToken = signToken(adminUser);
   presidentToken = signToken(presidentUser);
@@ -357,6 +399,13 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
     });
 
     it('allows an eligible approved member (>=75% attendance) to issue their own Active Member certificate', async () => {
+      const eligibilityRes = await request(app)
+        .get(`/api/clubs/${club._id}/certificate/verify`)
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(eligibilityRes.status).toBe(200);
+      expect(eligibilityRes.body.studentName).toBe(studentUser.name);
+      expect(eligibilityRes.body.studentNameAm).toBe(studentUser.nameAm);
+
       const res = await request(app)
         .post('/api/certificates/issue')
         .set('Authorization', `Bearer ${studentToken}`)
@@ -368,6 +417,8 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(res.status).toBe(201);
       expect(res.body.certificate.studentName).toBe(studentUser.name);
       expect(res.body.certificate.role).toBe('Active Member');
+      expect(res.body.certificate.signatories.president.name).toBe('Test Union Official');
+      expect(res.body.certificate.signatories.studentDean.name).toBe('Test Services Official');
 
       const duplicateRes = await request(app)
         .post('/api/certificates/issue')
@@ -389,6 +440,15 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(verificationRes.status).toBe(200);
       expect(verificationRes.body.found).toBe(true);
       expect(verificationRes.body.tampered).toBe(false);
+      expect(verificationRes.body.certificate.signatories).toEqual(
+        res.body.certificate.signatories
+      );
+
+      const savedCertificate = await Certificate.findOne({
+        certificateNumber: res.body.certificate.certificateNumber,
+      }).select('+signatoriesHash');
+      savedCertificate.signatories.president.signatureUrl = '/test-assets/changed-signature.png';
+      expect(savedCertificate.verifyIntegrity()).toBe(false);
 
       const ownCertificatesRes = await request(app)
         .get(`/api/certificates/student/${studentUser._id}`)
@@ -404,6 +464,79 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         .get(`/api/certificates/student/${studentUser._id}`)
         .set('Authorization', `Bearer ${otherStudentToken}`);
       expect(otherStudentCertificatesRes.status).toBe(403);
+    });
+
+    it('blocks issuance when the current union position is inactive', async () => {
+      await Staff.updateOne(
+        { pageGroup: 'student_union', priority: 1 },
+        { $set: { isActive: false } }
+      );
+
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+
+      expect(res.status).toBe(409);
+      expect(res.body.missing).toContain(
+        'No active Student Union President record is configured (pageGroup=student_union, priority=1).'
+      );
+      expect(await Certificate.countDocuments()).toBe(0);
+    });
+
+    it('blocks issuance when an authorized signature is not configured', async () => {
+      await Staff.updateOne(
+        { pageGroup: 'student_services', priority: 1 },
+        { $unset: { signatureUrl: '' } }
+      );
+
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+
+      expect(res.status).toBe(409);
+      expect(res.body.missing).toContain(
+        'Student Services Dean record needs its authorized signature URL.'
+      );
+      expect(await Certificate.countDocuments()).toBe(0);
+    });
+
+    it('blocks issuance when multiple active records claim the same official position', async () => {
+      await Staff.create({
+        name: 'Duplicate Union Fixture',
+        nameAm: 'የተደጋጋሚ ፈተና ባለሥልጣን',
+        title: 'Duplicate Position Fixture',
+        titleAm: 'የተደጋጋሚ ፈተና ማዕረግ',
+        signatureUrl: '/test-assets/duplicate-signature.png',
+        pageGroup: 'student_union',
+        priority: 1,
+        department: 'Test',
+        background: 'Test fixture',
+        responsibility: 'Test fixture',
+        isActive: true,
+      });
+
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+
+      expect(res.status).toBe(409);
+      expect(res.body.missing[0]).toContain('Multiple active Student Union President records');
+      expect(await Certificate.countDocuments()).toBe(0);
     });
 
     it('blocks demo username bypass (dbu10175692) and cross-user eligibility IDOR', async () => {

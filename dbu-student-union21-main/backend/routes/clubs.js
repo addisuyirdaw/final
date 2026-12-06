@@ -2662,6 +2662,7 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
           attended: 0,
           totalEvents: club.totalEventsHeld || 0,
           studentName: req.user.name,
+          studentNameAm: req.user.nameAm || '',
           clubName: club.name,
           isRepresentative: false,
           certificateDownloadEnabled: club.certificateDownloadEnabled !== false,
@@ -2669,6 +2670,11 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
         });
       }
       return res.status(404).json({ success: false, message: 'Student is not an approved member of this club' });
+    }
+
+    const targetStudent = await User.findById(userId).select('name nameAm');
+    if (!targetStudent) {
+      return res.status(404).json({ success: false, message: 'Student account not found' });
     }
 
     const totalHeld = club.totalEventsHeld || 0;
@@ -2715,12 +2721,6 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
     const allGatesPassed = gradPassed && memberPassed && attendPassed && portalPassed;
     const eligible = certsEnabled && allGatesPassed;
 
-    let studentName = member ? member.fullName : '';
-    if (!studentName && isPresident) {
-      const presUser = await User.findById(club.leadership.president);
-      studentName = presUser ? presUser.name : 'Representative';
-    }
-
     res.json({
       success: true,
       eligible,
@@ -2728,7 +2728,8 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       required: requiredPercent,
       attended,
       totalEvents: totalHeld,
-      studentName,
+      studentName: targetStudent.name,
+      studentNameAm: targetStudent.nameAm || '',
       clubName: club.name,
       isRepresentative: isPresident,
       certificateDownloadEnabled: certsEnabled,

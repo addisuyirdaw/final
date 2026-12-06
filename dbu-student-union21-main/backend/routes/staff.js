@@ -94,7 +94,19 @@ router.get('/:id', async (req, res) => {
 // @desc   Create a new staff profile (admin only)
 router.post('/', protect, systemAdminOnly, upload.single('image'), async (req, res) => {
   try {
-    const { name, title, pageGroup, department, background, responsibility, order, isActive } = req.body;
+    const {
+      name,
+      title,
+      nameAm,
+      titleAm,
+      signatureUrl,
+      pageGroup,
+      department,
+      background,
+      responsibility,
+      order,
+      isActive
+    } = req.body;
 
     if (!name || !title || !pageGroup || !department || !background || !responsibility) {
       return res.status(400).json({ success: false, message: 'All fields are required' });
@@ -125,6 +137,9 @@ router.post('/', protect, systemAdminOnly, upload.single('image'), async (req, r
     const profile = await Staff.create({
       name,
       title,
+      nameAm,
+      titleAm,
+      signatureUrl,
       pageGroup,
       department,
       background,
@@ -218,11 +233,27 @@ router.put('/:id', protect, systemAdminOnly, upload.single('image'), async (req,
 // Also support PATCH /api/staff/:id for flexibility
 router.patch('/:id', protect, systemAdminOnly, upload.single('image'), async (req, res) => {
   try {
-    const { name, title, pageGroup, department, background, responsibility, order, isActive, priority } = req.body;
+    const {
+      name,
+      title,
+      nameAm,
+      titleAm,
+      signatureUrl,
+      pageGroup,
+      department,
+      background,
+      responsibility,
+      order,
+      isActive,
+      priority
+    } = req.body;
     
     let updateData = {};
     if (name !== undefined) updateData.name = name;
     if (title !== undefined) updateData.title = title;
+    if (nameAm !== undefined) updateData.nameAm = nameAm;
+    if (titleAm !== undefined) updateData.titleAm = titleAm;
+    if (signatureUrl !== undefined) updateData.signatureUrl = signatureUrl;
     if (pageGroup !== undefined) updateData.pageGroup = pageGroup;
     if (department !== undefined) updateData.department = department;
     if (background !== undefined) updateData.background = background;

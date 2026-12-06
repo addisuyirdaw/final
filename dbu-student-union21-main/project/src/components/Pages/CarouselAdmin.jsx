@@ -344,8 +344,14 @@ export const CarouselAdmin = () => {
             <div className="relative h-64 sm:h-80 w-full overflow-hidden bg-[#0B2240]">
               <img
                 src={resolveAssetUrl(activePreviewSlide.imageUrl)}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover scale-105 blur-md opacity-60"
+              />
+              <img
+                src={resolveAssetUrl(activePreviewSlide.imageUrl)}
                 alt={activePreviewSlide.title || activePreviewSlide.caption || "Hero preview"}
-                className="w-full h-full object-cover"
+                className="absolute inset-0 w-full h-full object-contain object-right"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#0B2240]/90 via-[#0B2240]/55 to-transparent" />
               <div className="absolute inset-0 flex items-center px-6 sm:px-12">
