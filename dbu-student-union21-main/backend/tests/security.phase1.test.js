@@ -19,9 +19,16 @@ const app = require('../server');
 const User = require('../models/User');
 const Club = require('../models/Club');
 const Staff = require('../models/Staff');
+const StaffSignatureAsset = require('../models/StaffSignatureAsset');
 const Certificate = require('../models/Certificate');
 const SystemConfig = require('../models/SystemConfig');
 const emailService = require('../utils/emailService');
+const {
+  resolveCurrentCertificateSignatories,
+} = require('../services/certificateSignatories');
+const {
+  configureCertificateSignatoryPriorities,
+} = require('../scripts/configure-certificate-signatories');
 
 let mongod;
 let studentUser;
@@ -161,7 +168,7 @@ beforeEach(async () => {
     {
       name: 'Test Union Official',
       nameAm: 'የሕብረት ፈተና ባለሥልጣን',
-      title: 'Test Union Position',
+      title: 'Student union president',
       titleAm: 'የሕብረት የፈተና ማዕረግ',
       signatureUrl: '/test-assets/union-signature.png',
       pageGroup: 'student_union',
@@ -173,7 +180,7 @@ beforeEach(async () => {
     },
     {
       name: 'Test Vice President',
-      title: 'Test Vice President Position',
+      title: 'Student Union Vice President',
       pageGroup: 'student_union',
       priority: 2,
       department: 'Test',
@@ -184,11 +191,21 @@ beforeEach(async () => {
     {
       name: 'Test Services Official',
       nameAm: 'የአገልግሎት ፈተና ባለሥልጣን',
-      title: 'Test Services Position',
+      title: 'Dean of Student Affairs',
       titleAm: 'የአገልግሎት የፈተና ማዕረግ',
       signatureUrl: '/test-assets/services-signature.png',
       pageGroup: 'student_services',
       priority: 1,
+      department: 'Test',
+      background: 'Test fixture',
+      responsibility: 'Test fixture',
+      isActive: true,
+    },
+    {
+      name: 'Test Vice Dean',
+      title: 'Vice Dean for Character and Ethics Development',
+      pageGroup: 'student_services',
+      priority: 3,
       department: 'Test',
       background: 'Test fixture',
       responsibility: 'Test fixture',
@@ -399,6 +416,58 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
     });
 
     it('allows an eligible approved member (>=75% attendance) to issue their own Active Member certificate', async () => {
+      await Staff.updateOne(
+        { title: 'Student union president', pageGroup: 'student_union' },
+        { $set: { priority: 4 } }
+      );
+      await Staff.updateOne(
+        { title: 'Dean of Student Affairs', pageGroup: 'student_services' },
+        { $set: { priority: 10 } }
+      );
+      const unionDirectoryRes = await request(app).get(
+        '/api/staff?pageGroup=student_union'
+      );
+      const servicesDirectoryRes = await request(app).get(
+        '/api/staff?pageGroup=student_services'
+      );
+      expect(unionDirectoryRes.status).toBe(200);
+      expect(
+        unionDirectoryRes.body.profiles.some(
+          (profile) => profile.title === 'Student union president'
+        )
+      ).toBe(true);
+      expect(servicesDirectoryRes.status).toBe(200);
+      expect(
+        servicesDirectoryRes.body.profiles.some(
+          (profile) => profile.title === 'Dean of Student Affairs'
+        )
+      ).toBe(true);
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(4);
+      expect(
+        await Staff.findOne({
+          title: 'Dean of Student Affairs',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(10);
+      const dryRun = await configureCertificateSignatoryPriorities();
+      expect(dryRun.applied).toBe(false);
+      expect(dryRun.changes).toHaveLength(2);
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(4);
+      const configuration = await configureCertificateSignatoryPriorities({
+        apply: true,
+      });
+      expect(configuration.applied).toBe(true);
+
       const eligibilityRes = await request(app)
         .get(`/api/clubs/${club._id}/certificate/verify`)
         .set('Authorization', `Bearer ${studentToken}`);
@@ -419,6 +488,28 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       expect(res.body.certificate.role).toBe('Active Member');
       expect(res.body.certificate.signatories.president.name).toBe('Test Union Official');
       expect(res.body.certificate.signatories.studentDean.name).toBe('Test Services Official');
+      const configuredPresident = await Staff.findOne({
+        title: 'Student union president',
+        pageGroup: 'student_union',
+      });
+      const configuredDean = await Staff.findOne({
+        title: 'Dean of Student Affairs',
+        pageGroup: 'student_services',
+      });
+      expect(configuredPresident.priority).toBe(1);
+      expect(configuredDean.priority).toBe(1);
+      expect(
+        await Staff.findOne({
+          title: 'Student Union Vice President',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(2);
+      expect(
+        await Staff.findOne({
+          title: 'Vice Dean for Character and Ethics Development',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(3);
 
       const duplicateRes = await request(app)
         .post('/api/certificates/issue')
@@ -468,7 +559,76 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
 
     it('blocks issuance when the current union position is inactive', async () => {
       await Staff.updateOne(
-        { pageGroup: 'student_union', priority: 1 },
+        { pageGroup: 'student_union', title: 'Student union president' },
+        { $set: { isActive: false } }
+      );
+
+      const res = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+
+      expect(res.status).toBe(409);
+      expect(res.body.missing[0]).toContain(
+        'No active Student Union President record with exact title'
+      );
+      expect(await Certificate.countDocuments()).toBe(0);
+    });
+
+    it('does not modify official staff priorities during resolution or issuance', async () => {
+      await Staff.updateOne(
+        { title: 'Student union president', pageGroup: 'student_union' },
+        { $set: { priority: 4 } }
+      );
+      await Staff.updateOne(
+        { title: 'Dean of Student Affairs', pageGroup: 'student_services' },
+        { $set: { priority: 10 } }
+      );
+      const resolution = await resolveCurrentCertificateSignatories();
+      expect(resolution.signatories).toBeNull();
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(4);
+      expect(
+        await Staff.findOne({
+          title: 'Dean of Student Affairs',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(10);
+
+      const response = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(response.status).toBe(409);
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(4);
+      expect(
+        await Staff.findOne({
+          title: 'Dean of Student Affairs',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(10);
+    });
+
+    it('never promotes or selects the active Vice Dean when the Dean record is inactive', async () => {
+      await Staff.updateOne(
+        { pageGroup: 'student_services', title: 'Dean of Student Affairs' },
         { $set: { isActive: false } }
       );
 
@@ -483,14 +643,21 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
 
       expect(res.status).toBe(409);
       expect(res.body.missing).toContain(
-        'No active Student Union President record is configured (pageGroup=student_union, priority=1).'
+        'No active Student Services Dean record with exact title "Dean of Student Affairs" is configured in pageGroup=student_services.'
       );
+      expect(
+        await Staff.findOne({
+          pageGroup: 'student_services',
+          title: 'Vice Dean for Character and Ethics Development',
+        }).then((record) => record.priority)
+      ).toBe(3);
       expect(await Certificate.countDocuments()).toBe(0);
     });
 
     it('blocks issuance when an authorized signature is not configured', async () => {
+      await configureCertificateSignatoryPriorities({ apply: true });
       await Staff.updateOne(
-        { pageGroup: 'student_services', priority: 1 },
+        { pageGroup: 'student_services', title: 'Dean of Student Affairs' },
         { $unset: { signatureUrl: '' } }
       );
 
@@ -514,9 +681,41 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
       await Staff.create({
         name: 'Duplicate Union Fixture',
         nameAm: 'የተደጋጋሚ ፈተና ባለሥልጣን',
-        title: 'Duplicate Position Fixture',
+        title: 'Student Union President',
         titleAm: 'የተደጋጋሚ ፈተና ማዕረግ',
         signatureUrl: '/test-assets/duplicate-signature.png',
+        pageGroup: 'student_union',
+        priority: 10,
+        department: 'Test',
+        background: 'Test fixture',
+        responsibility: 'Test fixture',
+        isActive: true,
+      });
+
+      await expect(
+        configureCertificateSignatoryPriorities({ apply: true })
+      ).rejects.toThrow(
+        'Multiple active Student Union President records have exact title'
+      );
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(1);
+      expect(
+        await Staff.findOne({
+          title: 'Dean of Student Affairs',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(1);
+      expect(await Certificate.countDocuments()).toBe(0);
+    });
+
+    it('does not reconfigure a position when another active official already claims priority 1', async () => {
+      await Staff.create({
+        name: 'Conflicting Union Fixture',
+        title: 'Acting Union Official',
         pageGroup: 'student_union',
         priority: 1,
         department: 'Test',
@@ -525,18 +724,26 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
         isActive: true,
       });
 
-      const res = await request(app)
-        .post('/api/certificates/issue')
-        .set('Authorization', `Bearer ${studentToken}`)
-        .send({
-          studentId: studentUser._id,
-          clubId: club._id,
-          role: 'Active Member',
-        });
-
-      expect(res.status).toBe(409);
-      expect(res.body.missing[0]).toContain('Multiple active Student Union President records');
-      expect(await Certificate.countDocuments()).toBe(0);
+      await expect(
+        configureCertificateSignatoryPriorities({ apply: true })
+      ).rejects.toThrow('another active record already claims');
+      expect(
+        await Staff.findOne({
+          title: 'Student union president',
+          pageGroup: 'student_union',
+        }).then((record) => record.priority)
+      ).toBe(1);
+      expect(
+        await Staff.findOne({
+          title: 'Dean of Student Affairs',
+          pageGroup: 'student_services',
+        }).then((record) => record.priority)
+      ).toBe(1);
+      const resolution = await resolveCurrentCertificateSignatories();
+      expect(resolution.signatories).toBeNull();
+      expect(resolution.missing).toContain(
+        'The student_union, priority=1 position has competing active records; deactivate former or duplicate officials before certificate issuance.'
+      );
     });
 
     it('blocks demo username bypass (dbu10175692) and cross-user eligibility IDOR', async () => {
@@ -896,6 +1103,255 @@ describe('Phase 1 Security Regression Suite (Isolated MongoMemoryServer)', () =>
           role: 'Club Representative',
         });
       expect(issueWhenActive.status).toBe(201);
+    });
+  });
+
+  describe('SEC-06: Canonical certificate signatory management', () => {
+    const signaturePng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082',
+      'hex'
+    );
+    const updateSignatory = (staffId, token = adminToken) =>
+      request(app)
+        .put(`/api/staff/admin/certificate-signatories/${staffId}`)
+        .set('Authorization', `Bearer ${token}`)
+        .field('name', 'Updated Official Name')
+        .field('nameAm', 'የተዘመነ ኦፊሴላዊ ስም')
+        .field('titleAm', 'የተዘመነ የሥራ ማዕረግ');
+
+    it('restricts signatory listing and updates to the System Admin', async () => {
+      const noToken = await request(app).get('/api/staff/admin/certificate-signatories');
+      expect(noToken.status).toBe(401);
+
+      const studentList = await request(app)
+        .get('/api/staff/admin/certificate-signatories')
+        .set('Authorization', `Bearer ${studentToken}`);
+      expect(studentList.status).toBe(403);
+
+      const studentUpdate = await updateSignatory(
+        (await Staff.findOne({ pageGroup: 'student_union', title: 'Student union president' }))._id,
+        studentToken
+      ).attach('signature', signaturePng, 'unauthorized-signature.png');
+      expect(studentUpdate.status).toBe(403);
+      expect(await StaffSignatureAsset.countDocuments()).toBe(0);
+
+      const clubAdmin = await User.create({
+        name: 'Signatory Test Club Admin',
+        username: 'dbu20000008',
+        email: 'signatory.test.club.admin@dbu.edu.et',
+        password: await bcrypt.hash('ClubAdminPass123!', 10),
+        role: 'club_admin',
+        clubId: club._id,
+        isAdmin: false,
+        isActive: true,
+      });
+      const clubAdminToken = signToken(clubAdmin);
+      const clubAdminUpdate = await updateSignatory(
+        (await Staff.findOne({ pageGroup: 'student_union', title: 'Student union president' }))._id,
+        clubAdminToken
+      ).attach('signature', signaturePng, 'club-admin-signature.png');
+      expect(clubAdminUpdate.status).toBe(403);
+      expect(await StaffSignatureAsset.countDocuments()).toBe(0);
+    });
+
+    it('exposes only the active exact-title canonical positions', async () => {
+      const response = await request(app)
+        .get('/api/staff/admin/certificate-signatories')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.positions).toHaveLength(2);
+      expect(response.body.positions.map((position) => position.key)).toEqual([
+        'president',
+        'studentDean',
+      ]);
+      expect(response.body.positions.every((position) => position.matchCount === 1)).toBe(true);
+      expect(response.body.positions.flatMap((position) => position.records).map((record) => record.title))
+        .toEqual(['Student union president', 'Dean of Student Affairs']);
+    });
+
+    it('rejects duplicate, inactive, wrong-title, and wrong-group officials on save', async () => {
+      const president = await Staff.findOne({
+        pageGroup: 'student_union',
+        title: 'Student union president',
+      });
+
+      await Staff.create({
+        name: 'Duplicate President',
+        title: 'Student Union President',
+        pageGroup: 'student_union',
+        priority: 2,
+        department: 'Test',
+        background: 'Test fixture',
+        responsibility: 'Test fixture',
+        isActive: true,
+      });
+      expect((await updateSignatory(president._id)).status).toBe(409);
+
+      await Staff.deleteOne({ name: 'Duplicate President' });
+      await Staff.updateOne({ _id: president._id }, { $set: { isActive: false } });
+      expect((await updateSignatory(president._id)).status).toBe(409);
+
+      const vicePresident = await Staff.findOne({ title: 'Student Union Vice President' });
+      expect((await updateSignatory(vicePresident._id)).status).toBe(409);
+
+      const wrongGroup = await Staff.create({
+        name: 'Wrong Group Official',
+        title: 'Student Union President',
+        pageGroup: 'university_exec',
+        priority: 1,
+        department: 'Test',
+        background: 'Test fixture',
+        responsibility: 'Test fixture',
+        isActive: true,
+      });
+      expect((await updateSignatory(wrongGroup._id)).status).toBe(409);
+    });
+
+    it('stores signature images separately and keeps replaced signature URLs available', async () => {
+      const president = await Staff.findOne({
+        pageGroup: 'student_union',
+        title: 'Student union president',
+      });
+      const firstUpload = await updateSignatory(president._id).attach(
+        'signature',
+        signaturePng,
+        'authorized-signature.png'
+      );
+      expect(firstUpload.status).toBe(200);
+      const firstUrl = firstUpload.body.record.signatureUrl;
+      expect(firstUrl).toMatch(/^\/api\/staff\/signatures\//);
+
+      const storedStaff = await Staff.findById(president._id).select('+fileData').lean();
+      expect(storedStaff.fileData).toBeUndefined();
+      expect(storedStaff.signatureUrl).toBe(firstUrl);
+      const firstAssetId = firstUrl.split('/').pop();
+      const storedAsset = await StaffSignatureAsset.findById(firstAssetId)
+        .select('+data')
+        .lean();
+      expect(storedAsset.staffId.toString()).toBe(president._id.toString());
+      expect(Buffer.from(storedAsset.data, 'base64')).toEqual(signaturePng);
+
+      const secondImage = Buffer.from(
+        '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082',
+        'hex'
+      );
+      const secondUpload = await updateSignatory(president._id).attach(
+        'signature',
+        secondImage,
+        'replacement-signature.png'
+      );
+      expect(secondUpload.status).toBe(200);
+      expect(secondUpload.body.record.signatureUrl).not.toBe(firstUrl);
+
+      const oldAssetResponse = await request(app).get(firstUrl);
+      expect(oldAssetResponse.status).toBe(200);
+      expect(oldAssetResponse.headers['cache-control']).toContain('immutable');
+      expect(oldAssetResponse.headers['x-content-type-options']).toBe('nosniff');
+      expect(oldAssetResponse.body).toEqual(signaturePng);
+
+      const mismatchedOwner = await request(app).get(
+        `/api/staff/signatures/${studentUser._id}/${firstAssetId}`
+      );
+      expect(mismatchedOwner.status).toBe(404);
+
+      const deleteStaff = await request(app)
+        .delete(`/api/staff/${president._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(deleteStaff.status).toBe(200);
+      expect((await request(app).get(firstUrl)).status).toBe(200);
+    });
+
+    it('rejects invalid and oversized signature image uploads without storing assets', async () => {
+      const president = await Staff.findOne({
+        pageGroup: 'student_union',
+        title: 'Student union president',
+      });
+
+      const invalidImage = await updateSignatory(president._id).attach(
+        'signature',
+        Buffer.from('not an image'),
+        'spoofed.png'
+      );
+      expect(invalidImage.status).toBe(400);
+
+      const truncatedPng = await updateSignatory(president._id).attach(
+        'signature',
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        'truncated.png'
+      );
+      expect(truncatedPng.status).toBe(400);
+
+      const oversizedImage = await updateSignatory(president._id).attach(
+        'signature',
+        Buffer.alloc(2 * 1024 * 1024 + 1),
+        'oversized.png'
+      );
+      expect(oversizedImage.status).toBe(400);
+      expect(await StaffSignatureAsset.countDocuments()).toBe(0);
+    });
+
+    it('rejects arbitrary signature URLs and keeps certificate issuance blocked for missing bilingual data', async () => {
+      const president = await Staff.findOne({
+        pageGroup: 'student_union',
+        title: 'Student union president',
+      });
+      const arbitraryUrl = await request(app)
+        .patch(`/api/staff/${president._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ signatureUrl: 'https://example.invalid/signature.png' });
+      expect(arbitraryUrl.status).toBe(400);
+
+      const update = await request(app)
+        .put(`/api/staff/admin/certificate-signatories/${president._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .field('name', 'Test Union Official')
+        .field('nameAm', '')
+        .field('titleAm', 'የሕብረት የፈተና ማዕረግ');
+      expect(update.status).toBe(200);
+
+      const issue = await request(app)
+        .post('/api/certificates/issue')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          studentId: studentUser._id,
+          clubId: club._id,
+          role: 'Active Member',
+        });
+      expect(issue.status).toBe(409);
+      expect(issue.body.missing.join(' ')).toMatch(/Amharic name/i);
+    });
+
+    it('rejects MongoDB operator and dotted-path updates through generic Staff APIs', async () => {
+      const president = await Staff.findOne({
+        pageGroup: 'student_union',
+        title: 'Student union president',
+      });
+      const originalSignatureUrl = president.signatureUrl;
+      const maliciousUpdate = {
+        $set: {
+          signatureUrl: 'https://example.invalid/replace.png',
+          title: 'Different Position',
+          pageGroup: 'university_exec',
+        },
+      };
+
+      const putResponse = await request(app)
+        .put(`/api/staff/${president._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(maliciousUpdate);
+      expect(putResponse.status).toBe(400);
+
+      const patchResponse = await request(app)
+        .patch(`/api/staff/${president._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(maliciousUpdate);
+      expect(patchResponse.status).toBe(400);
+
+      const unchanged = await Staff.findById(president._id).lean();
+      expect(unchanged.title).toBe('Student union president');
+      expect(unchanged.pageGroup).toBe('student_union');
+      expect(unchanged.signatureUrl).toBe(originalSignatureUrl);
     });
   });
 });

@@ -6,11 +6,13 @@ const POSITIONS = [
     key: "president",
     label: "Student Union President",
     pageGroup: "student_union",
+    officialTitle: "Student Union President",
   },
   {
     key: "studentDean",
     label: "Student Services Dean",
     pageGroup: "student_services",
+    officialTitle: "Dean of Student Affairs",
   },
 ];
 
@@ -22,23 +24,38 @@ function resolvePosition(position, records, missing) {
     (record) =>
       record?.isActive !== false &&
       record?.pageGroup === position.pageGroup &&
-      Number(record?.priority) === 1
+      String(record?.title || "").trim().toLocaleLowerCase() ===
+        position.officialTitle.toLocaleLowerCase()
   );
 
   if (activePositionRecords.length === 0) {
     missing.push(
-      `No active ${position.label} record is configured (pageGroup=${position.pageGroup}, priority=1).`
+      `No active ${position.label} record with the exact official title "${position.officialTitle}" is configured in pageGroup=${position.pageGroup}.`
     );
     return null;
   }
   if (activePositionRecords.length > 1) {
     missing.push(
-      `Multiple active ${position.label} records match pageGroup=${position.pageGroup}, priority=1; deactivate former or duplicate records so exactly one remains.`
+      `Multiple active ${position.label} records have the exact official title "${position.officialTitle}"; deactivate duplicates so exactly one remains.`
     );
     return null;
   }
 
   const record = activePositionRecords[0];
+  const priorityConflicts = (Array.isArray(records) ? records : []).filter(
+    (candidate) =>
+      candidate?.isActive !== false &&
+      Number(candidate?.priority) === 1 &&
+      String(candidate?._id || candidate?.id || "") !==
+        String(record?._id || record?.id || "")
+  );
+  if (priorityConflicts.length > 0) {
+    missing.push(
+      `The ${position.pageGroup} priority=1 position is also claimed by another active record; resolve the position conflict before issuing certificates.`
+    );
+    return null;
+  }
+
   const signer = {
     name: String(record.name || "").trim(),
     nameAm: String(record.nameAm || "").trim(),

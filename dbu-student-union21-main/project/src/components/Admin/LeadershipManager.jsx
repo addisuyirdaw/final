@@ -13,6 +13,12 @@ export const LeadershipManager = () => {
   const [editingId, setEditingId] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
+  const [signatoryPositions, setSignatoryPositions] = useState([]);
+  const [signatoryForms, setSignatoryForms] = useState({});
+  const [signatureFiles, setSignatureFiles] = useState({});
+  const [signatoryLoading, setSignatoryLoading] = useState(false);
+  const [signatorySaving, setSignatorySaving] = useState({});
+  const [signatoryError, setSignatoryError] = useState("");
 
   const [formData, setFormData] = useState({
     name: "",
@@ -111,12 +117,89 @@ export const LeadershipManager = () => {
     }
   };
 
+  const fetchCertificateSignatories = async () => {
+    try {
+      setSignatoryLoading(true);
+      setSignatoryError("");
+      const res = await fetch(`${API_BASE}/api/staff/admin/certificate-signatories`, {
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to load certificate signatories.");
+      }
+      setSignatoryPositions(data.positions || []);
+      const forms = {};
+      (data.positions || []).forEach((position) => {
+        (position.records || []).forEach((record) => {
+          forms[record._id] = {
+            name: record.name || "",
+            nameAm: record.nameAm || "",
+            titleAm: record.titleAm || "",
+          };
+        });
+      });
+      setSignatoryForms(forms);
+      setSignatureFiles({});
+    } catch (err) {
+      setSignatoryError(err.message || "Failed to load certificate signatories.");
+    } finally {
+      setSignatoryLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (user?.isAdmin) {
       fetchProfiles();
       fetchDepartments();
+      fetchCertificateSignatories();
     }
   }, [user]);
+
+  const updateSignatoryForm = (recordId, field, value) => {
+    setSignatoryForms((current) => ({
+      ...current,
+      [recordId]: { ...current[recordId], [field]: value },
+    }));
+  };
+
+  const handleSignatureFile = (recordId, file) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {
+      showToast("Choose a PNG, JPEG, GIF, or WebP signature image.", "error");
+      return;
+    }
+    setSignatureFiles((current) => ({ ...current, [recordId]: file }));
+  };
+
+  const saveCertificateSignatory = async (position, record) => {
+    if (position.matchCount !== 1) return;
+    setSignatorySaving((current) => ({ ...current, [record._id]: true }));
+    try {
+      const form = signatoryForms[record._id] || {};
+      const body = new FormData();
+      body.append("name", form.name || "");
+      body.append("nameAm", form.nameAm || "");
+      body.append("titleAm", form.titleAm || "");
+      if (signatureFiles[record._id]) {
+        body.append("signature", signatureFiles[record._id]);
+      }
+      const res = await fetch(
+        `${API_BASE}/api/staff/admin/certificate-signatories/${record._id}`,
+        { method: "PUT", headers: authHeaders(), body }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Could not save certificate signatory.");
+      }
+      showToast("Certificate signatory saved.");
+      await fetchCertificateSignatories();
+    } catch (err) {
+      showToast(err.message || "Could not save certificate signatory.", "error");
+    } finally {
+      setSignatorySaving((current) => ({ ...current, [record._id]: false }));
+    }
+  };
 
   const handleFiles = (files) => {
     const file = files[0];
@@ -290,6 +373,135 @@ export const LeadershipManager = () => {
             <Plus className="w-5 h-5" /> Add Staff Member
           </button>
         </div>
+
+        <section className="mb-8 rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm">
+          <div className="mb-4">
+            <h2 className="text-xl font-bold text-gray-900">Certificate Signatories</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Configure the active canonical officials only. Official page groups and English titles are locked; replacing a signature keeps earlier certificate image URLs available.
+            </p>
+          </div>
+          {signatoryLoading ? (
+            <p className="text-sm text-gray-500">Loading active signatory records...</p>
+          ) : signatoryError ? (
+            <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{signatoryError}</p>
+          ) : (
+            <div className="grid gap-5 lg:grid-cols-2">
+              {signatoryPositions.map((position) => (
+                <div key={position.key} className="rounded-xl border border-gray-200 p-4">
+                  <div className="mb-4">
+                    <h3 className="font-semibold text-gray-900">{position.label}</h3>
+                    <p className="text-sm text-gray-600">{position.officialTitle}</p>
+                    <p className="text-xs text-gray-500">
+                      {position.pageGroup} · priority {position.priority}
+                    </p>
+                  </div>
+                  {position.records.length === 0 ? (
+                    <p className="text-sm text-amber-700">
+                      No active record with this exact official title was found.
+                    </p>
+                  ) : (
+                    <div className="space-y-5">
+                      {position.records.map((record) => {
+                        const form = signatoryForms[record._id] || {};
+                        const signatureUrl = record.signatureUrl
+                          ? (/^https?:/i.test(record.signatureUrl)
+                            ? record.signatureUrl
+                            : `${API_BASE}${record.signatureUrl}`)
+                          : "";
+                        return (
+                          <div key={record._id} className="space-y-3">
+                            {position.matchCount > 1 && (
+                              <p className="rounded-lg bg-red-50 p-2 text-sm text-red-700">
+                                Multiple active records match this official position. Resolve duplicates in Team Manager before editing.
+                              </p>
+                            )}
+                            {Number(record.priority) !== Number(position.priority) && (
+                              <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-800">
+                                Current priority is {record.priority}; certificate issuance also requires priority {position.priority}. Use the approved signatory configuration workflow to correct it.
+                              </p>
+                            )}
+                            <label className="block text-sm font-medium text-gray-700">
+                              Official English name
+                              <input
+                                type="text"
+                                value={form.name || ""}
+                                onChange={(e) => updateSignatoryForm(record._id, "name", e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                                required
+                              />
+                            </label>
+                            <label className="block text-sm font-medium text-gray-700">
+                              Official title in English (fixed)
+                              <input
+                                type="text"
+                                value={position.officialTitle}
+                                readOnly
+                                className="mt-1 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-gray-600"
+                              />
+                            </label>
+                            <label className="block text-sm font-medium text-gray-700">
+                              Official name in Amharic
+                              <input
+                                type="text"
+                                value={form.nameAm || ""}
+                                onChange={(e) => updateSignatoryForm(record._id, "nameAm", e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                                dir="auto"
+                              />
+                            </label>
+                            <label className="block text-sm font-medium text-gray-700">
+                              Official title in Amharic
+                              <input
+                                type="text"
+                                value={form.titleAm || ""}
+                                onChange={(e) => updateSignatoryForm(record._id, "titleAm", e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                                dir="auto"
+                              />
+                            </label>
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700">
+                                Authorized signature image
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/gif,image/webp"
+                                  onChange={(e) => handleSignatureFile(record._id, e.target.files?.[0])}
+                                  className="mt-1 block w-full text-sm"
+                                />
+                              </label>
+                              {signatureFiles[record._id] ? (
+                                <p className="mt-2 text-xs text-gray-600">
+                                  Selected: {signatureFiles[record._id].name}
+                                </p>
+                              ) : signatureUrl ? (
+                                <img
+                                  src={signatureUrl}
+                                  alt={`${position.label} saved signature`}
+                                  className="mt-2 h-14 max-w-48 object-contain"
+                                />
+                              ) : (
+                                <p className="mt-2 text-xs text-amber-700">No signature image configured.</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => saveCertificateSignatory(position, record)}
+                              disabled={position.matchCount !== 1 || signatorySaving[record._id]}
+                              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {signatorySaving[record._id] ? "Saving..." : "Save signatory"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Left Column: Manage Departments */}

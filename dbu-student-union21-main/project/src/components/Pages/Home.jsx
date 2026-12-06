@@ -25,6 +25,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { apiService, resolveAssetUrl } from "../../services/api";
+import {
+  getNextHeroSlideIndex,
+  getPreviousHeroSlideIndex,
+  startHeroCarouselAutoplay,
+} from "./heroCarousel";
 import "../../app.css";
 
 const TECHNICAL_NAME_PATTERN =
@@ -169,6 +174,12 @@ export const Home = () => {
   }, [fetchCarousel]);
 
   useEffect(() => {
+    setCurrentSlide((current) =>
+      carouselSlides.length > 0 ? current % carouselSlides.length : 0
+    );
+  }, [carouselSlides.length]);
+
+  useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const updatePreference = () => setPrefersReducedMotion(mediaQuery.matches);
     updatePreference();
@@ -180,21 +191,27 @@ export const Home = () => {
     return () => mediaQuery.removeListener(updatePreference);
   }, []);
 
-  // Automatic carousel advancing on load, paused on hover
+  const advanceSlide = useCallback(() => {
+    setCurrentSlide((current) => getNextHeroSlideIndex(current, carouselSlides.length));
+  }, [carouselSlides.length]);
+
+  // Keep exactly one timer for the current slide set and pause state.
   useEffect(() => {
-    if (!isAutoPlaying || isHovered || prefersReducedMotion || carouselSlides.length <= 1) return;
-    const timer = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % carouselSlides.length);
-    }, 3800);
-    return () => clearInterval(timer);
-  }, [isAutoPlaying, isHovered, prefersReducedMotion, carouselSlides.length]);
+    return startHeroCarouselAutoplay({
+      slideCount: carouselSlides.length,
+      isAutoPlaying,
+      isHovered,
+      prefersReducedMotion,
+      onAdvance: advanceSlide,
+    });
+  }, [advanceSlide, carouselSlides.length, isAutoPlaying, isHovered, prefersReducedMotion]);
 
   const nextSlide = useCallback(() => {
-    setCurrentSlide((prev) => (prev + 1) % (carouselSlides.length || 1));
+    setCurrentSlide((current) => getNextHeroSlideIndex(current, carouselSlides.length));
   }, [carouselSlides.length]);
 
   const prevSlide = useCallback(() => {
-    setCurrentSlide((prev) => (prev === 0 ? (carouselSlides.length || 1) - 1 : prev - 1));
+    setCurrentSlide((current) => getPreviousHeroSlideIndex(current, carouselSlides.length));
   }, [carouselSlides.length]);
 
   const handleTouchStart = (e) => {
@@ -360,8 +377,6 @@ export const Home = () => {
   const displayedLeaders =
     leadershipProfiles.length > 0 ? leadershipProfiles.slice(0, 3) : FALLBACK_LEADERS;
 
-  const activeHero = carouselSlides[currentSlide] || DEFAULT_CAROUSEL_SLIDES[0];
-
   const renderHeroCta = (slide) => {
     const label = slide.ctaText?.trim() || "Explore Student Clubs";
     const target = slide.ctaUrl?.trim() || "/clubs";
@@ -371,7 +386,7 @@ export const Home = () => {
           href={target}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-semibold text-sm transition-colors shadow-sm"
+          className="inline-flex w-full min-h-12 items-center justify-center gap-2 px-6 py-3 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-bold text-sm transition-colors shadow-md sm:w-auto"
         >
           <span>{label}</span>
           <ArrowRight className="w-4 h-4" />
@@ -381,7 +396,7 @@ export const Home = () => {
     return (
       <Link
         to={target}
-        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-semibold text-sm transition-colors shadow-sm"
+        className="inline-flex w-full min-h-12 items-center justify-center gap-2 px-6 py-3 rounded-lg bg-[#C8922B] hover:bg-[#B27E1F] text-white font-bold text-sm transition-colors shadow-md sm:w-auto"
       >
         <span>{label}</span>
         <ArrowRight className="w-4 h-4" />
@@ -393,82 +408,70 @@ export const Home = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* 1. INSTITUTIONAL HERO CAROUSEL */}
       <section
-        className="relative w-full min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
+        className="relative isolate w-full max-w-[100vw] min-w-0 min-h-[720px] sm:min-h-[720px] lg:min-h-[580px] bg-[#0B2240] overflow-hidden border-b-4 border-[#C8922B]"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
+        aria-roledescription="carousel"
         aria-label="Featured campus highlights"
       >
-        {/* Background Slide Images with smooth crossfade */}
+        {/* Slide content stays in a two-column layout; only the image column changes. */}
         {carouselSlides.map((slide, idx) => {
           const isCurrent = idx === currentSlide;
           return (
             <div
               key={slide.id || idx}
-              className={`absolute inset-0 transition-opacity ease-in-out ${
+              aria-hidden={!isCurrent}
+              className={`absolute inset-0 grid grid-rows-[250px_1fr] lg:grid-rows-1 lg:grid-cols-[1.02fr_0.98fr] transition-opacity ease-in-out ${
                 prefersReducedMotion ? "duration-0" : "duration-700"
               } ${
                 isCurrent ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
               }`}
             >
-              <img
-                src={slide.imageUrl}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 w-full h-full object-cover object-center scale-105 blur-md opacity-60"
-                loading={idx === 0 ? "eager" : "lazy"}
-                onError={(e) => {
-                  e.target.onerror = null;
-                  e.target.src = "/images/main_campus_entrance.png";
-                }}
-              />
-              <img
-                src={slide.imageUrl}
-                alt={slide.title || slide.caption || "DBU Student Union"}
-                className="absolute inset-0 w-full h-full object-contain object-right"
-                loading={idx === 0 ? "eager" : "lazy"}
-                onError={(e) => {
-                  e.target.onerror = null;
-                  e.target.src = "/images/main_campus_entrance.png";
-                }}
-              />
-              {/* Institutional Navy Overlay for crisp text readability */}
-              <div className="absolute inset-0 bg-[#06172B]/25" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0B2240]/95 via-[#0B2240]/78 to-[#0B2240]/35" />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2240]/85 via-transparent to-transparent" />
+              <div className="relative order-1 min-h-[250px] overflow-hidden sm:min-h-[290px] lg:order-2 lg:min-h-full">
+                <img
+                  src={slide.imageUrl}
+                  alt={slide.title || slide.caption || "DBU Student Union"}
+                  className="absolute inset-0 h-full w-full object-cover object-center"
+                  loading={idx === 0 ? "eager" : "lazy"}
+                  onError={(e) => {
+                    e.target.onerror = null;
+                    e.target.src = "/images/main_campus_entrance.png";
+                  }}
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B2240]/55 via-transparent to-transparent lg:bg-gradient-to-r lg:from-[#0B2240]/55 lg:via-[#0B2240]/10 lg:to-transparent" />
+              </div>
+              <div className="relative z-20 order-2 flex min-w-0 items-center px-5 pt-4 pb-20 sm:px-8 lg:order-1 lg:px-10 lg:py-16">
+                <div className="w-full min-w-0 max-w-[36rem] text-white">
+                  <div className="inline-flex items-center px-3 py-1.5 rounded-md bg-white/5 border border-[#C8922B]/80 text-[#E3B34C] text-xs font-semibold uppercase tracking-[0.14em] mb-5">
+                    <span>{slide.tag || "Debre Berhan University"}</span>
+                  </div>
+
+                  <h1 className="max-w-[15ch] text-[clamp(2rem,4vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-white mb-5 [overflow-wrap:anywhere]">
+                    {slide.title || "Debre Berhan University Student Union"}
+                  </h1>
+
+                  {slide.description && (
+                    <p className="text-base sm:text-lg text-slate-100 leading-relaxed max-w-xl mb-7 [overflow-wrap:anywhere]">
+                      {slide.description}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+                    {renderHeroCta(slide)}
+                    <Link
+                      to="/services"
+                      className="inline-flex w-full min-h-12 items-center justify-center px-5 py-3 rounded-lg bg-white/10 hover:bg-white/15 text-white border border-white/35 font-semibold text-sm transition-colors sm:w-auto"
+                    >
+                      Student Services
+                    </Link>
+                  </div>
+                </div>
+              </div>
             </div>
           );
         })}
-
-        {/* Hero Foreground Content */}
-        <div className="relative z-20 w-full max-w-7xl mx-auto min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] px-4 sm:px-6 lg:px-8 pt-8 pb-24 sm:pt-10 sm:pb-24 flex items-center">
-          <div className="w-full max-w-3xl text-white py-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-[#0B2240]/80 border border-[#C8922B]/80 text-[#E3B34C] text-xs font-semibold uppercase tracking-wider mb-4">
-              <span>{activeHero.tag || "Debre Berhan University"}</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white mb-3 break-words">
-              {activeHero.title || "Debre Berhan University Student Union"}
-            </h1>
-
-            {activeHero.description && (
-              <p className="text-sm sm:text-base lg:text-lg text-slate-100 leading-relaxed max-w-2xl mb-6 break-words">
-                {activeHero.description}
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-3">
-              {renderHeroCta(activeHero)}
-              <Link
-                to="/services"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/30 font-semibold text-sm transition-colors"
-              >
-                Student Services
-              </Link>
-            </div>
-          </div>
-        </div>
 
         {/* Navigation Arrows & Restrained Indicator Controls */}
         {carouselSlides.length > 1 && (
@@ -477,7 +480,7 @@ export const Home = () => {
               type="button"
               onClick={prevSlide}
               aria-label="Previous highlight"
-              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/70 hover:bg-[#0B2240] text-white border border-white/25 items-center justify-center transition-colors"
+              className="absolute left-4 top-[125px] lg:left-[calc(51%+1rem)] lg:top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/75 hover:bg-[#0B2240] text-white border border-white/40 shadow-md flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E3B34C]"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -485,12 +488,12 @@ export const Home = () => {
               type="button"
               onClick={nextSlide}
               aria-label="Next highlight"
-              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/70 hover:bg-[#0B2240] text-white border border-white/25 items-center justify-center transition-colors"
+              className="absolute right-4 top-[125px] lg:right-6 lg:top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#0B2240]/75 hover:bg-[#0B2240] text-white border border-white/40 shadow-md flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E3B34C]"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
 
-            <div className="absolute bottom-4 left-0 right-0 z-30 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+            <div className="absolute bottom-4 left-0 right-0 z-30 max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 {carouselSlides.slice(0, 8).map((slide, idx) => (
                   <button
@@ -498,10 +501,10 @@ export const Home = () => {
                     type="button"
                     onClick={() => setCurrentSlide(idx)}
                     aria-label={`Go to slide ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all ${
+                    className={`h-2 rounded-full transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E3B34C] ${
                       idx === currentSlide
                         ? "w-8 bg-[#E3B34C]"
-                        : "w-3 bg-white/45 hover:bg-white/75"
+                        : "w-3 bg-white/60 hover:bg-white/90"
                     }`}
                   />
                 ))}
@@ -515,9 +518,9 @@ export const Home = () => {
                   type="button"
                   onClick={() => setIsAutoPlaying((p) => !p)}
                   aria-label={isAutoPlaying ? "Pause carousel" : "Play carousel"}
-                  className="w-7 h-7 rounded bg-[#0B2240]/75 hover:bg-[#0B2240] text-white border border-white/15 flex items-center justify-center"
+                  className="w-9 h-9 rounded-md bg-[#0B2240]/80 hover:bg-[#0B2240] text-white border border-white/25 flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E3B34C]"
                 >
-                  {isAutoPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  {isAutoPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
               </div>
             </div>
