@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const messageSchema = new mongoose.Schema({
   sender: {
@@ -32,5 +33,8 @@ const messageSchema = new mongoose.Schema({
 // Index for better query performance
 messageSchema.index({ club: 1, status: 1 });
 messageSchema.index({ sender: 1 });
+
+messageSchema.plugin(tenantOwnedPlugin);
+messageSchema.index({ institutionId: 1, club: 1, status: 1 });
 
 module.exports = mongoose.model('Message', messageSchema);

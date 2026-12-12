@@ -4,7 +4,13 @@ const mongoose = require('mongoose');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
 const Club = require('../models/Club');
-const SystemConfig = require('../models/SystemConfig');
+const {
+  buildCertificatePresentation,
+  certificateToPresentation,
+  containsAmharic,
+  evaluateCertificateEligibility,
+  resolveCertificateSignatories,
+} = require('../utils/certificateService');
 const {
   protect,
   adminOnly,
@@ -23,15 +29,34 @@ const OFFICIAL_CERT_ISSUER_ROLES = [
   'academic_affairs',
 ];
 
-const LEADERSHIP_CERT_ROLES = [
-  'club representative',
-  'president',
-  'vice president',
-  'vice_president',
-  'secretary',
-  'treasurer',
-  'officer',
-];
+const getCertificateIntegrityData = (certificate, overrides = {}) => ({
+  studentName: certificate.studentName,
+  studentNameAm: certificate.studentNameAm,
+  clubName: certificate.clubName,
+  clubNameAm: certificate.clubNameAm,
+  roleAm: certificate.roleAm,
+  startDateGC: certificate.startDateGC,
+  endDateGC: certificate.endDateGC,
+  startDateEC: certificate.startDateEC,
+  endDateEC: certificate.endDateEC,
+  joinedAt: certificate.joinedAt,
+  signatories: certificate.signatories?.toObject
+    ? certificate.signatories.toObject()
+    : certificate.signatories,
+  verificationCode: certificate.verificationCode,
+  status: overrides.status ?? certificate.status,
+  revokeReason: overrides.revokeReason !== undefined
+    ? overrides.revokeReason
+    : certificate.revokeReason,
+  revokedAt: overrides.revokedAt !== undefined ? overrides.revokedAt : certificate.revokedAt,
+  revokedBy: overrides.revokedBy !== undefined ? overrides.revokedBy : certificate.revokedBy,
+  issuedBy: certificate.issuedBy,
+  issuedByName: certificate.issuedByName,
+  studentUsername: certificate.studentUsername,
+  studentDepartment: certificate.studentDepartment,
+  studentYear: certificate.studentYear,
+  statusHistory: overrides.statusHistory ?? certificate.statusHistory,
+});
 
 async function verifyCertificateIssuanceAuthority({ requester, targetUser, club, requestedRole }) {
   const requesterId = String(requester._id || requester.id || '');
@@ -62,56 +87,101 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
     };
   }
 
-  const approvedMember = (club.members || []).find(
-    (m) => m.user && String(m.user) === targetId && m.status === 'approved'
+  const approvedMember = (club.members || []).some(
+    (member) => member.user && String(member.user) === targetId && member.status === 'approved'
   );
-
-  if (!isPrivilegedOfficial) {
-    if (!isTargetClubLeader && !approvedMember) {
-      return {
-        authorized: false,
-        status: 403,
-        message: 'Access denied. Student is not an approved member or leader of this club.',
-      };
-    }
-
-    if (!isTargetClubLeader) {
-      let attendanceRatioRequired = true;
-      try {
-        const cfg = await SystemConfig.findOne({ _key: 'global' }).lean();
-        if (cfg && typeof cfg.attendanceRatioRequired === 'boolean') {
-          attendanceRatioRequired = cfg.attendanceRatioRequired;
-        }
-      } catch (_) { /* default required */ }
-
-      if (attendanceRatioRequired) {
-        const totalHeld = club.totalEventsHeld || 0;
-        const attended = approvedMember.attendanceCount || 0;
-        const requiredPercent = club.minAttendanceForCertificate || 75;
-        const percentage = totalHeld > 0 ? Math.round((attended / totalHeld) * 100) : 0;
-
-        if (percentage < requiredPercent) {
-          return {
-            authorized: false,
-            status: 403,
-            message: `Access denied. Minimum club attendance (${requiredPercent}%) is required for certificate issuance.`,
-          };
-        }
-      }
-
-      const normalizedRequestedRole = String(requestedRole || '').trim().toLowerCase();
-      if (LEADERSHIP_CERT_ROLES.includes(normalizedRequestedRole)) {
-        return {
-          authorized: false,
-          status: 403,
-          message: 'Access denied. Only verified club leaders or administrators may hold leadership role certificates.',
-        };
-      }
-    }
+  if (!isPrivilegedOfficial && !isTargetClubLeader && !approvedMember) {
+    return {
+      authorized: false,
+      status: 403,
+      message: 'Access denied. Student is not an approved member or leader of this club.',
+    };
   }
 
-  return { authorized: true };
+  const isTargetClubPresident =
+    String(club.leadership?.president || '') === targetId;
+  const expectedRole = isTargetClubPresident ? 'Club Representative' : 'Active Member';
+  if (String(requestedRole || '').trim() !== expectedRole) {
+    return {
+      authorized: false,
+      status: 403,
+      message: `The certificate role must match the verified club role: ${expectedRole}.`,
+    };
+  }
+
+  return { authorized: true, isRepresentative: isTargetClubPresident };
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/certificates/preview
+// Return the exact bilingual data used for issuance without allocating or writing a certificate.
+// ────────────────────────────────────────────────────────────────────────────
+router.post('/preview', protect, async (req, res) => {
+  try {
+    const { studentId, clubId } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(studentId) || !mongoose.Types.ObjectId.isValid(clubId)) {
+      return res.status(400).json({ success: false, message: 'Valid studentId and clubId are required.' });
+    }
+
+    const [student, club] = await Promise.all([
+      User.findById(studentId).select('name nameAm username department year profileImage isActive'),
+      Club.findById(clubId),
+    ]);
+    if (!student || !club) {
+      return res.status(404).json({ success: false, message: !student ? 'Student not found.' : 'Club not found.' });
+    }
+
+    const role = String(club.leadership?.president || '') === String(student._id)
+      ? 'Club Representative'
+      : 'Active Member';
+    const authCheck = await verifyCertificateIssuanceAuthority({
+      requester: req.user,
+      targetUser: student,
+      club,
+      requestedRole: role,
+    });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ success: false, message: authCheck.message });
+    }
+    const eligibility = await evaluateCertificateEligibility(club, student._id);
+    if (!eligibility.eligible) {
+      return res.status(422).json({
+        success: false,
+        eligible: false,
+        missingRequirements: eligibility.missingRequirements,
+        message: eligibility.message || 'This student is not currently eligible.',
+      });
+    }
+
+    const missingDetails = [];
+    if (!containsAmharic(student.nameAm)) missingDetails.push('Student official Amharic name is missing from the student profile.');
+    if (!containsAmharic(club.nameAm)) missingDetails.push('Official Amharic club name is not configured.');
+    if (!eligibility.member?.joinedAt && !eligibility.member?.createdAt) {
+      missingDetails.push('Verified club membership start date is unavailable.');
+    }
+    const { signatories, errors: signatoryErrors } = await resolveCertificateSignatories();
+    missingDetails.push(...signatoryErrors);
+    if (missingDetails.length) {
+      return res.status(422).json({
+        success: false,
+        eligible: true,
+        missingRequirements: missingDetails,
+        message: 'Certificate preview is unavailable until the required official information is configured.',
+      });
+    }
+
+    const data = buildCertificatePresentation({
+      student,
+      club,
+      eligibility,
+      signatories,
+    });
+    return res.status(200).json({ success: true, eligible: true, data });
+  } catch (err) {
+    console.error('Certificate preview error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to prepare certificate preview.' });
+  }
+});
 
 // ────────────────────────────────────────────────────────────────────────────
 // POST /api/certificates/issue
@@ -120,18 +190,7 @@ async function verifyCertificateIssuanceAuthority({ requester, targetUser, club,
 // ────────────────────────────────────────────────────────────────────────────
 router.post('/issue', protect, async (req, res) => {
   try {
-    const {
-      studentId,
-      clubId,
-      role,
-      roleAm,
-      clubNameAm,
-      joinedAt,
-      startDateGC,
-      endDateGC,
-      startDateEC,
-      endDateEC,
-    } = req.body;
+    const { studentId, clubId, role } = req.body;
 
     if (!studentId || !clubId || !role) {
       return res.status(400).json({ success: false, message: 'studentId, clubId, and role are required' });
@@ -142,7 +201,7 @@ router.post('/issue', protect, async (req, res) => {
     }
 
     const [targetUser, club] = await Promise.all([
-      User.findById(studentId).select('name username department year profileImage isActive'),
+      User.findById(studentId).select('name nameAm username department year profileImage isActive'),
       Club.findById(clubId),
     ]);
 
@@ -187,13 +246,18 @@ router.post('/issue', protect, async (req, res) => {
           status: existing.status,
           issueDate: existing.issueDate,
           studentName: existing.studentName,
+          studentNameAm: existing.studentNameAm || '',
           clubName: existing.clubName,
+          clubNameAm: existing.clubNameAm || '',
           role: existing.role,
+          roleAm: existing.roleAm || '',
+          signatories: existing.signatories || {},
           startDateGC: existing.startDateGC,
           endDateGC: existing.endDateGC,
           startDateEC: existing.startDateEC,
           endDateEC: existing.endDateEC,
         },
+        presentation: certificateToPresentation(existing),
       });
     }
 
@@ -204,18 +268,97 @@ router.post('/issue', protect, async (req, res) => {
       });
     }
 
+    const eligibility = await evaluateCertificateEligibility(club, targetUser._id);
+    if (!eligibility.eligible) {
+      return res.status(422).json({
+        success: false,
+        eligible: false,
+        missingRequirements: eligibility.missingRequirements,
+        message: eligibility.message || 'This student is not currently eligible.',
+      });
+    }
+
+    if (!containsAmharic(targetUser.nameAm)) {
+      return res.status(422).json({
+        success: false,
+        missingRequirements: ['Student official Amharic name is missing from the student profile.'],
+        message: 'Certificate issuance requires the student’s official Amharic name.',
+      });
+    }
+    if (!containsAmharic(club.nameAm)) {
+      return res.status(422).json({
+        success: false,
+        missingRequirements: ['Official Amharic club name is not configured.'],
+        message: 'Certificate issuance requires the club’s official Amharic name.',
+      });
+    }
+    if (!eligibility.member?.joinedAt && !eligibility.member?.createdAt) {
+      return res.status(422).json({
+        success: false,
+        missingRequirements: ['Verified club membership start date is unavailable.'],
+        message: 'Certificate issuance requires a verified membership start date.',
+      });
+    }
+
+    const { signatories, errors: signatoryErrors } = await resolveCertificateSignatories();
+    if (signatoryErrors.length) {
+      return res.status(422).json({
+        success: false,
+        missingRequirements: signatoryErrors,
+        message: 'Both official certificate signatories must be configured before issuance.',
+      });
+    }
+
     // ── Generate unique identifiers ──
     const certificateNumber = await Certificate.generateCertificateNumber();
     const verificationCode = Certificate.generateVerificationCode();
     const issueDate = new Date();
+    const joinedAt = eligibility.member.joinedAt || eligibility.member.createdAt;
+    const presentation = buildCertificatePresentation({
+      student: targetUser,
+      club,
+      eligibility,
+      signatories,
+      issueDate,
+    });
 
     // ── Compute server-side HMAC hash (secret never leaves the backend) ──
+    const issuedBy = req.user._id?.toString() || req.user.id?.toString();
+    const statusHistory = [{
+      fromStatus: null,
+      toStatus: 'VALID',
+      changedBy: issuedBy,
+      changedAt: issueDate,
+    }];
+    const certificateSnapshot = {
+      studentName: canonicalStudentName,
+      studentNameAm: targetUser.nameAm,
+      clubName: canonicalClubName,
+      clubNameAm: club.nameAm,
+      roleAm: presentation.student_role_am,
+      startDateGC: presentation.start_date_gc,
+      endDateGC: presentation.end_date_gc,
+      startDateEC: presentation.start_date_ec,
+      endDateEC: presentation.end_date_ec,
+      joinedAt,
+      signatories,
+      verificationCode,
+      status: 'VALID',
+      issuedBy,
+      issuedByName: req.user.name,
+      studentUsername: targetUser.username,
+      studentDepartment: targetUser.department,
+      studentYear: targetUser.year,
+      statusHistory,
+    };
     const verificationHash = Certificate.computeHash(
       certificateNumber,
       canonicalStudentId,
       canonicalClubId,
       String(role).trim(),
-      issueDate
+      issueDate,
+      certificateSnapshot,
+      3
     );
 
     const cert = await Certificate.create({
@@ -223,24 +366,29 @@ router.post('/issue', protect, async (req, res) => {
       verificationCode,
       studentId: canonicalStudentId,
       studentName: canonicalStudentName,
+      studentNameAm: targetUser.nameAm,
       studentUsername: targetUser.username,
       studentDepartment: targetUser.department,
       studentYear: targetUser.year,
       profileImage: targetUser.profileImage,
       clubId: canonicalClubId,
       clubName: canonicalClubName,
-      clubNameAm,
+      clubNameAm: club.nameAm,
       role: String(role).trim(),
-      roleAm,
+      roleAm: presentation.student_role_am,
+      signatories,
       issueDate,
-      joinedAt: joinedAt ? new Date(joinedAt) : undefined,
-      startDateGC,
-      endDateGC,
-      startDateEC,
-      endDateEC,
-      issuedBy: req.user._id?.toString() || req.user.id?.toString(),
+      joinedAt,
+      startDateGC: presentation.start_date_gc,
+      endDateGC: presentation.end_date_gc,
+      startDateEC: presentation.start_date_ec,
+      endDateEC: presentation.end_date_ec,
+      issuedBy,
       issuedByName: req.user.name,
+      status: 'VALID',
+      statusHistory,
       verificationHash,
+      integrityVersion: 3,
     });
 
     return res.status(201).json({
@@ -252,13 +400,18 @@ router.post('/issue', protect, async (req, res) => {
         status: cert.status,
         issueDate: cert.issueDate,
         studentName: cert.studentName,
+        studentNameAm: cert.studentNameAm,
         clubName: cert.clubName,
+        clubNameAm: cert.clubNameAm,
         role: cert.role,
+        roleAm: cert.roleAm,
+        signatories: cert.signatories,
         startDateGC: cert.startDateGC,
         endDateGC: cert.endDateGC,
         startDateEC: cert.startDateEC,
         endDateEC: cert.endDateEC,
       },
+      presentation: certificateToPresentation(cert),
     });
   } catch (err) {
     console.error('Certificate issue error:', err);
@@ -313,13 +466,6 @@ router.get('/verify/:certNumber', async (req, res) => {
       });
     }
 
-    // Fetch fresh profile image from User record if available
-    let profileImage = cert.profileImage;
-    try {
-      const user = await User.findById(cert.studentId).select('profileImage studentId');
-      if (user?.profileImage) profileImage = user.profileImage;
-    } catch { /* non-fatal */ }
-
     return res.status(200).json({
       success: true,
       found: true,
@@ -329,16 +475,15 @@ router.get('/verify/:certNumber', async (req, res) => {
         certificateNumber: cert.certificateNumber,
         verificationCode: cert.verificationCode,
         studentName: cert.studentName,
-        studentUsername: cert.studentUsername,
-        studentDepartment: cert.studentDepartment,
-        studentYear: cert.studentYear,
-        profileImage,
+        studentNameAm: cert.studentNameAm,
         clubName: cert.clubName,
+        clubNameAm: cert.clubNameAm,
         role: cert.role,
+        roleAm: cert.roleAm,
+        signatories: cert.signatories,
         issueDate: cert.issueDate,
         startDateGC: cert.startDateGC,
         endDateGC: cert.endDateGC,
-        issuedByName: cert.issuedByName,
         status: cert.status,
         revokeReason: cert.status === 'REVOKED' ? cert.revokeReason : undefined,
         revokedAt: cert.status === 'REVOKED' ? cert.revokedAt : undefined,
@@ -414,7 +559,13 @@ router.get('/student/:studentId', protect, async (req, res) => {
       .select('-verificationHash')
       .sort({ createdAt: -1 });
 
-    return res.status(200).json({ success: true, certificates: certs });
+    return res.status(200).json({
+      success: true,
+      certificates: certs.map((certificate) => ({
+        ...certificate.toObject(),
+        presentation: certificateToPresentation(certificate),
+      })),
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch student certificates' });
   }
@@ -468,22 +619,63 @@ router.post('/revoke', protect, adminOnly, async (req, res) => {
       return res.status(400).json({ success: false, message: 'certificateNumber is required' });
     }
 
-    const cert = await Certificate.findOneAndUpdate(
-      { certificateNumber },
-      {
-        status: 'REVOKED',
-        revokeReason: reason || 'Revoked by administrator',
-        revokedAt: new Date(),
-        revokedBy: req.user._id?.toString() || req.user.id?.toString(),
-      },
-      { new: true }
-    );
-
+    const cert = await Certificate.findOne({ certificateNumber });
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certificate not found' });
     }
+    if (cert.status !== 'VALID') {
+      return res.status(409).json({ success: false, message: 'Only valid certificates can be revoked' });
+    }
 
-    return res.status(200).json({ success: true, message: 'Certificate revoked', certificate: { certificateNumber: cert.certificateNumber, status: cert.status } });
+    const revokedAt = new Date();
+    const revokedBy = req.user._id?.toString() || req.user.id?.toString();
+    const revokeReason = reason || 'Revoked by administrator';
+    const statusHistory = [
+      ...(cert.statusHistory || []),
+      { fromStatus: cert.status, toStatus: 'REVOKED', changedBy: revokedBy, changedAt: revokedAt },
+    ];
+    const verificationHash = Certificate.computeHash(
+      cert.certificateNumber,
+      cert.studentId,
+      cert.clubId,
+      cert.role,
+      cert.issueDate,
+      getCertificateIntegrityData(cert, {
+        status: 'REVOKED',
+        revokeReason,
+        revokedAt,
+        revokedBy,
+        statusHistory,
+      }),
+      3
+    );
+    const updatedCert = await Certificate.findOneAndUpdate(
+      { _id: cert._id, status: cert.status, verificationHash: cert.verificationHash },
+      {
+        $set: {
+          status: 'REVOKED',
+          revokeReason,
+          revokedAt,
+          revokedBy,
+          verificationHash,
+          integrityVersion: 3,
+        },
+        $push: {
+          statusHistory: {
+            fromStatus: cert.status,
+            toStatus: 'REVOKED',
+            changedBy: revokedBy,
+            changedAt: revokedAt,
+          },
+        },
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedCert) {
+      return res.status(409).json({ success: false, message: 'Certificate changed; reload and retry' });
+    }
+
+    return res.status(200).json({ success: true, message: 'Certificate revoked', certificate: { certificateNumber: updatedCert.certificateNumber, status: updatedCert.status } });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to revoke certificate' });
   }
@@ -500,20 +692,49 @@ router.post('/reactivate', protect, adminOnly, async (req, res) => {
       return res.status(400).json({ success: false, message: 'certificateNumber is required' });
     }
 
-    const cert = await Certificate.findOneAndUpdate(
-      { certificateNumber },
-      {
-        status: 'VALID',
-        $unset: { revokeReason: 1, revokedAt: 1, revokedBy: 1 },
-      },
-      { new: true }
-    );
-
+    const cert = await Certificate.findOne({ certificateNumber });
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certificate not found' });
     }
+    if (cert.status !== 'REVOKED') {
+      return res.status(409).json({ success: false, message: 'Only revoked certificates can be reactivated' });
+    }
 
-    return res.status(200).json({ success: true, message: 'Certificate reactivated', certificate: { certificateNumber: cert.certificateNumber, status: cert.status } });
+    const changedAt = new Date();
+    const changedBy = req.user._id?.toString() || req.user.id?.toString();
+    const statusHistory = [
+      ...(cert.statusHistory || []),
+      { fromStatus: cert.status, toStatus: 'VALID', changedBy, changedAt },
+    ];
+    const verificationHash = Certificate.computeHash(
+      cert.certificateNumber,
+      cert.studentId,
+      cert.clubId,
+      cert.role,
+      cert.issueDate,
+      getCertificateIntegrityData(cert, {
+        status: 'VALID',
+        revokeReason: '',
+        revokedAt: null,
+        revokedBy: '',
+        statusHistory,
+      }),
+      3
+    );
+    const updatedCert = await Certificate.findOneAndUpdate(
+      { _id: cert._id, status: cert.status, verificationHash: cert.verificationHash },
+      {
+        $set: { status: 'VALID', verificationHash, integrityVersion: 3 },
+        $unset: { revokeReason: 1, revokedAt: 1, revokedBy: 1 },
+        $push: { statusHistory: { fromStatus: cert.status, toStatus: 'VALID', changedBy, changedAt } },
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedCert) {
+      return res.status(409).json({ success: false, message: 'Certificate changed; reload and retry' });
+    }
+
+    return res.status(200).json({ success: true, message: 'Certificate reactivated', certificate: { certificateNumber: updatedCert.certificateNumber, status: updatedCert.status } });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to reactivate certificate' });
   }

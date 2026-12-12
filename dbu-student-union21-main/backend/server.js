@@ -43,6 +43,7 @@ const handoverRoutes = require("./routes/handover");
 const renewalRoutes = require("./routes/renewals");
 const proposalRoutes = require("./routes/proposals");
 const clubProposalRoutes = require("./routes/clubProposals");
+const institutionRoutes = require("./routes/institutions");
 
 // Import middleware
 const errorHandler = require("./middleware/errorHandler");
@@ -243,6 +244,7 @@ app.get("/health", (req, res) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+app.use("/api/institutions", institutionRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/complaints", complaintRoutes);
 app.use("/api/clubs", clubRoutes);
@@ -354,6 +356,7 @@ const initializeDatabase = async () => {
       await runMigrations({ silent: false });
     } catch (migrationError) {
       console.error("❌ Database migration error during startup:", migrationError.message);
+      throw migrationError;
     }
   } else {
     console.log("🚀 Database connection verified. Normal server startup ready.");
@@ -367,11 +370,13 @@ const startServer = async () => {
   try {
     await initializeDatabase();
 
-    // Initialize scheduled database backup cron job
-    try {
-      initBackupCron();
-    } catch (cronErr) {
-      console.warn("⚠️ Backup cron initialization warning:", cronErr.message);
+    // Scheduled email backups are opt-in.
+    if (process.env.ENABLE_SCHEDULED_BACKUP_CRON === "true") {
+      try {
+        initBackupCron();
+      } catch (cronErr) {
+        console.warn("⚠️ Backup cron initialization warning:", cronErr.message);
+      }
     }
 
     const server = app.listen(PORT, () => {

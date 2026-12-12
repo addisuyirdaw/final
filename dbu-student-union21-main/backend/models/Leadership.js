@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const bioDetailSchema = new mongoose.Schema({
   label: { type: String, required: true },
@@ -56,5 +57,7 @@ leadershipSchema.pre('save', function(next) {
 
 // Sort by priority ascending (lower number = higher rank), then newest first
 leadershipSchema.index({ priority: 1, createdAt: -1 });
+
+leadershipSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('Leadership', leadershipSchema);

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const messageSchema = new mongoose.Schema({
     role: {
@@ -25,5 +26,7 @@ const conversationSchema = new mongoose.Schema({
     },
     messages: [messageSchema]
 }, { timestamps: true });
+
+conversationSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('Conversation', conversationSchema);

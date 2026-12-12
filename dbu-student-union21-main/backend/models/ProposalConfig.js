@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const candidatePairSchema = new mongoose.Schema(
   {
@@ -77,5 +78,7 @@ const proposalConfigSchema = new mongoose.Schema(
     strict: false,
   }
 );
+
+proposalConfigSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('ProposalConfig', proposalConfigSchema);

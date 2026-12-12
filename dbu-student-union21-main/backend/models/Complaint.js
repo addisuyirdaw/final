@@ -1,6 +1,7 @@
 /** @format */
 
 const mongoose = require("mongoose");
+const tenantOwnedPlugin = require("../utils/tenantOwnedPlugin");
 function generateCaseId() {
 	const date = new Date();
 	const formattedDate = date.toISOString().split("T")[0].replace(/-/g, ""); // Format YYYYMMDD
@@ -155,5 +156,8 @@ complaintSchema.pre("save", function (next) {
 	}
 	next();
 });
+
+complaintSchema.plugin(tenantOwnedPlugin);
+complaintSchema.index({ institutionId: 1, submittedBy: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Complaint", complaintSchema);

@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const activitySchema = new mongoose.Schema(
   {
@@ -127,5 +128,8 @@ const transcriptRecordSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+transcriptRecordSchema.plugin(tenantOwnedPlugin);
+transcriptRecordSchema.index({ institutionId: 1, studentId: 1 });
 
 module.exports = mongoose.model('TranscriptRecord', transcriptRecordSchema);

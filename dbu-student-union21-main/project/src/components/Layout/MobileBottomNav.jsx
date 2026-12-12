@@ -2,11 +2,18 @@
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Home, Compass, Layers, Calendar, Bell } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 import { useNotifications } from "../../contexts/NotificationContext";
 
 export function MobileBottomNav() {
   const location = useLocation();
+  const { user } = useAuth();
   const { notifications } = useNotifications();
+  const normalizedRole = String(user?.role || "").toLowerCase().replace(/[\s-]+/g, "_");
+  const userIdentifier = String(user?.studentId || user?.username || "").toLowerCase().trim();
+  const isClubAdminOnly =
+    ["club_admin", "clubadmin", "club_administrator"].includes(normalizedRole) ||
+    userIdentifier === "dbu10101040";
   const totalNotifications = Object.values(notifications || {}).reduce(
     (sum, val) => sum + (Number(val) || 0),
     0
@@ -15,7 +22,7 @@ export function MobileBottomNav() {
   const navItems = [
     { name: "Home", href: "/dashboard", icon: Home, matchExact: true },
     { name: "Discover", href: "/clubs", icon: Compass },
-    { name: "My Clubs", href: "/my-clubs", icon: Layers },
+    ...(!isClubAdminOnly ? [{ name: "My Clubs", href: "/my-clubs", icon: Layers }] : []),
     { name: "Events", href: "/events", icon: Calendar },
     {
       name: "Alerts",
@@ -40,7 +47,10 @@ export function MobileBottomNav() {
       aria-label="Mobile Navigation"
       className="xl:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.1)]"
     >
-      <div className="max-w-lg mx-auto grid grid-cols-5 h-16 px-1">
+      <div
+        className="max-w-lg mx-auto grid h-16 px-1"
+        style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+      >
         {navItems.map((item) => {
           const active = isActive(item);
           const IconComponent = item.icon;

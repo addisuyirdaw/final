@@ -11,6 +11,8 @@ const REGISTERED_MIGRATIONS = [
   require('../migrations/001_initial_system_setup'),
   require('../migrations/002_seed_initial_core_clubs'),
   require('../migrations/003_seed_budget_ledger'),
+  require('../migrations/004_institution_identity_foundation'),
+  require('../migrations/005_club_bilingual_names'),
 ];
 
 /**

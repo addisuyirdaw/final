@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const templateSchema = new mongoose.Schema(
   {
@@ -63,5 +64,7 @@ const templateSchema = new mongoose.Schema(
 // Index for fast fetching
 templateSchema.index({ createdAt: -1 });
 templateSchema.index({ category: 1 });
+
+templateSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('Template', templateSchema);

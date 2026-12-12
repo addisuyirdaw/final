@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const clubRenewalSchema = new mongoose.Schema({
   club: {
@@ -52,5 +53,8 @@ const clubRenewalSchema = new mongoose.Schema({
 
 clubRenewalSchema.index({ club: 1, academicYear: 1 }, { unique: true });
 clubRenewalSchema.index({ status: 1 });
+
+clubRenewalSchema.plugin(tenantOwnedPlugin);
+clubRenewalSchema.index({ institutionId: 1, club: 1, academicYear: 1 });
 
 module.exports = mongoose.model('ClubRenewal', clubRenewalSchema);

@@ -6,6 +6,7 @@ const fs = require('fs');
 const Staff = require('../models/Staff');
 const { protect, systemAdminOnly } = require('../middleware/auth');
 const User = require('../models/User');
+const { containsAmharic, isAllowedSignatureUrl } = require('../utils/certificateService');
 
 // Multer Storage Config
 const uploadsDir = path.join(__dirname, '../uploads/leadership');
@@ -94,10 +95,23 @@ router.get('/:id', async (req, res) => {
 // @desc   Create a new staff profile (admin only)
 router.post('/', protect, systemAdminOnly, upload.single('image'), async (req, res) => {
   try {
-    const { name, title, pageGroup, department, background, responsibility, order, isActive } = req.body;
+    const {
+      name, title, nameAm, titleAm, certificateSignatoryRole, signatureUrl,
+      pageGroup, department, background, responsibility, order, isActive,
+    } = req.body;
 
     if (!name || !title || !pageGroup || !department || !background || !responsibility) {
       return res.status(400).json({ success: false, message: 'All fields are required' });
+    }
+    if (certificateSignatoryRole && (
+      !containsAmharic(nameAm) ||
+      !containsAmharic(titleAm) ||
+      !isAllowedSignatureUrl(signatureUrl)
+    )) {
+      return res.status(400).json({
+        success: false,
+        message: 'Certificate signatories require official Amharic names and titles plus an authorized signature image.',
+      });
     }
 
     let imageUrl = '';
@@ -125,6 +139,10 @@ router.post('/', protect, systemAdminOnly, upload.single('image'), async (req, r
     const profile = await Staff.create({
       name,
       title,
+      nameAm,
+      titleAm,
+      certificateSignatoryRole: certificateSignatoryRole || null,
+      signatureUrl,
       pageGroup,
       department,
       background,
@@ -150,6 +168,17 @@ router.post('/', protect, systemAdminOnly, upload.single('image'), async (req, r
 router.put('/:id', protect, systemAdminOnly, upload.single('image'), async (req, res) => {
   try {
     const updateData = { ...req.body };
+    if (updateData.certificateSignatoryRole === '') updateData.certificateSignatoryRole = null;
+    if (updateData.certificateSignatoryRole && (
+      !containsAmharic(updateData.nameAm) ||
+      !containsAmharic(updateData.titleAm) ||
+      !isAllowedSignatureUrl(updateData.signatureUrl)
+    )) {
+      return res.status(400).json({
+        success: false,
+        message: 'Certificate signatories require official Amharic names and titles plus an authorized signature image.',
+      });
+    }
     if (req.file) {
       // Copy to the root uploads folder for static routing compatibility
       const parentDir = path.join(__dirname, '../uploads');
@@ -172,7 +201,7 @@ router.put('/:id', protect, systemAdminOnly, upload.single('image'), async (req,
     if (updateData.order !== undefined) updateData.order = parseInt(updateData.order) || 0;
     if (updateData.isActive !== undefined) updateData.isActive = updateData.isActive === 'true' || updateData.isActive === true;
 
-    const updatedStaff = await Staff.findByIdAndUpdate(req.params.id, updateData, { new: true });
+    const updatedStaff = await Staff.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true });
     
     if (!updatedStaff) return res.status(404).json({ success: false, error: 'Profile not found' });
     

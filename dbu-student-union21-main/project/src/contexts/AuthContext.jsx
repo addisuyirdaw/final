@@ -80,10 +80,10 @@ export const AuthProvider = ({ children }) => {
     return () => clearInterval(interval);
   }, []);
 
-  const login = async (username, password) => {
+  const login = async (username, password, institutionCode = "DBU") => {
     try {
       setLoading(true);
-      const response = await apiService.login({ username, password });
+      const response = await apiService.login({ username, password, institutionCode });
 
       const studentUser = {
         ...response.user,

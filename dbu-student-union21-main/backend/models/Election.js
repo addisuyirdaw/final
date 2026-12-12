@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const candidateSchema = new mongoose.Schema({
   name: {
@@ -173,5 +174,8 @@ electionSchema.methods.getWinner = function () {
     return candidate.votes > winner.votes ? candidate : winner;
   });
 };
+
+electionSchema.plugin(tenantOwnedPlugin);
+electionSchema.index({ institutionId: 1, status: 1, startDate: 1 });
 
 module.exports = mongoose.model('Election', electionSchema);

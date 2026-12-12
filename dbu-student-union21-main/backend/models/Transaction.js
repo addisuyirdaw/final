@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const TRANSACTION_CATEGORIES = ['ALLOCATION', 'EXPENSE', 'GRANT_DISBURSEMENT', 'DONATION'];
 
@@ -79,5 +80,8 @@ transactionSchema.index({ category: 1 });
 transactionSchema.index({ referenceNumber: 1 });
 transactionSchema.index({ universityId: 1 });
 transactionSchema.index({ clubId: 1 });
+
+transactionSchema.plugin(tenantOwnedPlugin);
+transactionSchema.index({ institutionId: 1, date: -1 });
 
 module.exports = mongoose.model('Transaction', transactionSchema);

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const systemConfigSchema = new mongoose.Schema({
   // Singleton key — there is always exactly one document
@@ -59,5 +60,7 @@ const systemConfigSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+systemConfigSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('SystemConfig', systemConfigSchema);

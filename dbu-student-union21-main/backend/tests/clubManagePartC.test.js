@@ -39,6 +39,7 @@ beforeAll(async () => {
   expect(process.env.MONGODB_URI).toBeUndefined();
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 });
 
 afterAll(async () => {
@@ -50,6 +51,7 @@ afterAll(async () => {
 beforeEach(async () => {
   jest.clearAllMocks();
   await mongoose.connection.db.dropDatabase();
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 
   const pw = await bcrypt.hash('TestPass123!', 10);
 
@@ -164,6 +166,45 @@ beforeEach(async () => {
 });
 
 describe('Part C Full-Screen Club Management Backend Contracts', () => {
+  it('saves, edits, and returns English and official Amharic club names independently', async () => {
+    const englishName = clubA.name;
+    const officialAmharicName = 'የዲቢዩ ፈጠራ ክለብ';
+
+    const saveResponse = await request(app)
+      .put(`/api/clubs/${clubA._id}`)
+      .set('Authorization', `Bearer ${clubAToken}`)
+      .send({ name: englishName, nameAm: officialAmharicName });
+
+    expect(saveResponse.statusCode).toBe(200);
+    expect(saveResponse.body.club.name).toBe(englishName);
+    expect(saveResponse.body.club.nameAm).toBe(officialAmharicName);
+
+    const updatedAmharicName = 'የዲቢዩ የፈጠራ ክለብ';
+    const editResponse = await request(app)
+      .put(`/api/clubs/${clubA._id}`)
+      .set('Authorization', `Bearer ${clubAToken}`)
+      .send({ nameAm: updatedAmharicName });
+
+    expect(editResponse.statusCode).toBe(200);
+    expect(editResponse.body.club.name).toBe(englishName);
+    expect(editResponse.body.club.nameAm).toBe(updatedAmharicName);
+
+    const retrieveResponse = await request(app).get(`/api/clubs/${clubA._id}`);
+    expect(retrieveResponse.statusCode).toBe(200);
+    expect(retrieveResponse.body.club.name).toBe(englishName);
+    expect(retrieveResponse.body.club.nameAm).toBe(updatedAmharicName);
+  });
+
+  it('rejects a non-Amharic value in the official Amharic name field', async () => {
+    const response = await request(app)
+      .put(`/api/clubs/${clubA._id}`)
+      .set('Authorization', `Bearer ${clubAToken}`)
+      .send({ nameAm: 'Innovation Club' });
+
+    expect(response.statusCode).toBe(400);
+    expect((await Club.findById(clubA._id)).nameAm).toBe('');
+  });
+
   it('enforces per-club authorization on PUT /api/clubs/:id while allowing club leaders and Clubs Admin to update settings & campus', async () => {
     // Ordinary student denied (403)
     const studentRes = await request(app)

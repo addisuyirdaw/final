@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const GRANT_STATUSES = ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'DISBURSED'];
 
@@ -77,6 +78,14 @@ const microGrantSchema = new mongoose.Schema(
     reviewedAt: {
       type: Date,
     },
+    statusHistory: [{
+      fromStatus: { type: String, default: null },
+      toStatus: { type: String, required: true },
+      changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      changedAt: { type: Date, required: true },
+      reviewNotes: { type: String, trim: true },
+      amountApproved: { type: Number, min: 0 },
+    }],
     disbursedTransactionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Transaction',
@@ -92,5 +101,8 @@ const microGrantSchema = new mongoose.Schema(
 );
 
 microGrantSchema.index({ createdAt: -1 });
+
+microGrantSchema.plugin(tenantOwnedPlugin);
+microGrantSchema.index({ institutionId: 1, status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('MicroGrant', microGrantSchema);

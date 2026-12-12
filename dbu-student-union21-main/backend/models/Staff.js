@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const staffSchema = new mongoose.Schema({
   name: { type: String, required: true },
@@ -11,6 +12,14 @@ const staffSchema = new mongoose.Schema({
   department: { type: String, required: true }, // Subcategories inside pages (dynamic string populated by created departments)
   background: { type: String, required: true }, // History/Credentials
   responsibility: { type: String, required: true }, // Specific job duties / Functions
+  nameAm: { type: String, trim: true },
+  titleAm: { type: String, trim: true },
+  certificateSignatoryRole: {
+    type: String,
+    enum: ['student_union_president', 'student_services_dean', null],
+    default: null
+  },
+  signatureUrl: { type: String, trim: true },
   imageUrl: { type: String },
   // Persistent base64 backup of the uploaded image — used for self-healing on ephemeral filesystems
   fileData: { type: String, select: false }, // base64 encoded image content
@@ -28,5 +37,8 @@ const staffSchema = new mongoose.Schema({
 // Index: sort by priority ascending (1=highest rank) then newest first
 staffSchema.index({ priority: 1, createdAt: -1 });
 staffSchema.index({ pageGroup: 1, priority: 1, createdAt: -1 });
+
+staffSchema.plugin(tenantOwnedPlugin);
+staffSchema.index({ institutionId: 1, pageGroup: 1, priority: 1 });
 
 module.exports = mongoose.model('Staff', staffSchema);

@@ -54,7 +54,7 @@ router.post('/', validateContact, async (req, res) => {
 
     // Read env vars and trim any hidden whitespace
     const senderEmail    = (process.env.EMAIL_USER     || '').trim();
-    const recipientEmail = (process.env.EMAIL_TO       || 'addisulal2@gmail.com').trim();
+    const recipientEmail = (process.env.EMAIL_TO || '').trim();
 
     // Send email notification
     const mailOptions = {
@@ -103,13 +103,16 @@ router.post('/', validateContact, async (req, res) => {
       ` // html body
     };
 
-    // Try to send email but don't block response if it fails
+    // The contact is stored first; email notification is optional and must use
+    // an explicitly configured recipient.
+    let notificationSent = false;
     try {
-      if (senderEmail && (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS)) {
+      if (senderEmail && recipientEmail && (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS)) {
         await transporter.sendMail(mailOptions);
-        console.log(`[Contact] Email sent successfully to ${recipientEmail}`);
+        notificationSent = true;
+        console.log('[Contact] Email notification sent successfully');
       } else {
-        console.log('[Contact] EMAIL_USER / EMAIL_PASSWORD not set in .env — skipping email, but saving message to DB.');
+        console.log('[Contact] Email notification is not configured; contact message remains stored.');
       }
     } catch (emailError) {
       console.error('[Contact] Failed to send contact email:', emailError.message);
@@ -117,7 +120,10 @@ router.post('/', validateContact, async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: 'Your message has been sent successfully. We will get back to you soon.',
+      message: notificationSent
+        ? 'Your message was received and the email notification was sent.'
+        : 'Your message was received. Email notification is not currently available.',
+      notificationSent,
       contact: {
         id: contact._id,
         name: contact.name,
@@ -128,7 +134,7 @@ router.post('/', validateContact, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Submit contact error:', error);
+    console.error('Submit contact error:', error.message);
     res.status(500).json({
       success: false,
       message: 'Server error submitting contact message'

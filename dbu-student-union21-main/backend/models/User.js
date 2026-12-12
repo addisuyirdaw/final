@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
+const tenantOwnedPlugin = require("../utils/tenantOwnedPlugin");
 
 // Define the User schema
 const userSchema = new mongoose.Schema(
@@ -14,20 +15,18 @@ const userSchema = new mongoose.Schema(
 			type: String,
 			trim: true,
 		},
+		platformAdmin: {
+			type: Boolean,
+			default: false,
+		},
 		username: {
 			type: String,
 			required: [true, "Please provide a username"],
-			unique: true,
 			trim: true,
 			lowercase: true,
-			match: [
-				/^dbu\d{6,8}$/i,
-				"Username must start with dbu followed by 7 or 8 digits",
-			],
 		},
 		email: {
 			type: String,
-			unique: true,
 			sparse: true,
 			trim: true,
 			lowercase: true,
@@ -55,6 +54,11 @@ const userSchema = new mongoose.Schema(
 			type: String,
 			default: "",
 		},
+		registrationData: {
+			type: Map,
+			of: mongoose.Schema.Types.Mixed,
+			default: {},
+		},
 		isAdmin: {
 			type: Boolean,
 			default: false, // Default value set to false, can be set to true for admin users
@@ -71,8 +75,11 @@ const userSchema = new mongoose.Schema(
 				"club_coordinator",
 				"club_admin",
 				"club_leader",
+				"club_rep",
 				"academic_affairs",
 				"system_admin",
+				"platform_admin",
+				"institution_admin",
 				"campus_admin",
 				"asmerach_committee",
 				"electoral_admin"
@@ -81,12 +88,17 @@ const userSchema = new mongoose.Schema(
 		},
 		managedCampus: {
 			type: String,
-			enum: [
-				"Main Campus",
-				"Asrat Woldeyes Health Science Campus",
-				"Mehal Meda Campus",
-				null
-			],
+			trim: true,
+			default: null,
+		},
+		managedOrganizationUnitId: {
+			type: mongoose.Schema.Types.ObjectId,
+			ref: "OrganizationUnit",
+			default: null,
+		},
+		organizationUnitId: {
+			type: mongoose.Schema.Types.ObjectId,
+			ref: "OrganizationUnit",
 			default: null,
 		},
 		clubId: {
@@ -145,6 +157,14 @@ const userSchema = new mongoose.Schema(
 	{
 		timestamps: true,
 	}
+);
+
+userSchema.plugin(tenantOwnedPlugin);
+userSchema.index({ institutionId: 1, username: 1 }, { unique: true });
+userSchema.index({ institutionId: 1, studentId: 1 });
+userSchema.index(
+	{ institutionId: 1, email: 1 },
+	{ unique: true, partialFilterExpression: { email: { $type: "string" } } }
 );
 
 // Pre-save middleware to hash password

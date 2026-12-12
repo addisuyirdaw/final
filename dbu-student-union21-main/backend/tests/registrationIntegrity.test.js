@@ -14,6 +14,7 @@ const app = require('../server');
 const User = require('../models/User');
 const Club = require('../models/Club');
 const ClubProposal = require('../models/ClubProposal');
+const Institution = require('../models/Institution');
 const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
 
 let mongod;
@@ -83,6 +84,7 @@ beforeAll(async () => {
   expect(process.env.MONGODB_URI).toBeUndefined();
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 });
 
 afterAll(async () => {
@@ -93,6 +95,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await mongoose.connection.db.dropDatabase();
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
   const password = await bcrypt.hash('TestPass123!', 10);
 
   student = await User.create({
@@ -140,6 +143,78 @@ beforeEach(async () => {
 });
 
 describe('Registration identity and classification integrity', () => {
+  it('uses the selected active institution policy for registration and login', async () => {
+    const institution = await Institution.create({
+      code: 'AAU',
+      slug: 'addis-ababa-university',
+      officialName: 'Addis Ababa University',
+      institutionType: 'university',
+      studentIdPolicy: {
+        format: 'regex',
+        pattern: '^aau\\d{7}$',
+        minLength: 10,
+        maxLength: 10,
+      },
+      registrationFields: [
+        { key: 'program', label: 'Program', type: 'select', required: true, options: ['Computing'] },
+      ],
+    });
+
+    const missingProgram = await request(app)
+      .post('/api/auth/register')
+      .send({
+        institutionCode: 'AAU',
+        username: 'aau1234567',
+        password: 'TestPass123!',
+        name: 'New Student',
+      });
+    expect(missingProgram.status).toBe(400);
+
+    const registered = await request(app)
+      .post('/api/auth/register')
+      .send({
+        institutionCode: 'AAU',
+        institutionId: student.institutionId,
+        username: 'aau1234567',
+        password: 'TestPass123!',
+        name: 'New Student',
+        registrationData: { program: 'Computing' },
+      });
+    expect(registered.status).toBe(201);
+    expect(registered.body.user.institutionId).toBe(institution._id.toString());
+
+    const wrongInstitution = await request(app)
+      .post('/api/auth/login')
+      .send({ institutionCode: 'DBU', username: 'aau1234567', password: 'TestPass123!' });
+    expect(wrongInstitution.status).toBe(401);
+
+    const successfulLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ institutionCode: 'AAU', username: 'aau1234567', password: 'TestPass123!' });
+    expect(successfulLogin.status).toBe(200);
+    expect(successfulLogin.body.user.institutionCode).toBe('AAU');
+
+    const foreignClub = await Club.create({
+      name: 'AAU Private Club',
+      category: 'Academic',
+      description: 'Private club from another institution.',
+      founded: '2025',
+      status: 'active',
+      institutionId: institution._id,
+    });
+    const crossTenantRead = await request(app)
+      .get(`/api/clubs/${foreignClub._id}`)
+      .set('Authorization', `Bearer ${studentToken}`);
+    expect(crossTenantRead.status).toBe(404);
+
+    const crossTenantWrite = await request(app)
+      .put(`/api/users/${registered.body.user.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Cross-tenant edit' });
+    expect(crossTenantWrite.status).toBe(404);
+    expect((await User.findById(registered.body.user.id)).name).toBe('New Student');
+  });
+
   it('requires an authenticated student and stores account identity for membership applications', async () => {
     const unauthenticated = await request(app)
       .post(`/api/clubs/${club._id}/join`)

@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const proposalVersionSchema = new mongoose.Schema(
   {
@@ -294,5 +295,8 @@ const proposalSchema = new mongoose.Schema(
 
 proposalSchema.index({ candidateUsername: 1 });
 proposalSchema.index({ latestSubmittedAt: -1 });
+
+proposalSchema.plugin(tenantOwnedPlugin);
+proposalSchema.index({ institutionId: 1, electionId: 1, status: 1 });
 
 module.exports = mongoose.model('Proposal', proposalSchema);

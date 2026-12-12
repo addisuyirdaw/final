@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const projectSchema = new mongoose.Schema(
   {
@@ -55,5 +56,8 @@ const projectSchema = new mongoose.Schema(
 projectSchema.index({ clubId: 1 });
 projectSchema.index({ clubId: 1, status: 1 });
 projectSchema.index({ createdBy: 1 });
+
+projectSchema.plugin(tenantOwnedPlugin);
+projectSchema.index({ institutionId: 1, clubId: 1, status: 1 });
 
 module.exports = mongoose.model('Project', projectSchema);

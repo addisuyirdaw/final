@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const attendanceSchema = new mongoose.Schema(
   {
@@ -80,6 +81,12 @@ const attendanceSchema = new mongoose.Schema(
 );
 
 // Prevent duplicate attendance for the same student on the same session
-attendanceSchema.index({ studentId: 1, sessionToken: 1 }, { unique: true, sparse: true });
+attendanceSchema.index(
+  { institutionId: 1, studentId: 1, sessionToken: 1 },
+  { unique: true, partialFilterExpression: { sessionToken: { $type: 'string' } } }
+);
+
+attendanceSchema.plugin(tenantOwnedPlugin);
+attendanceSchema.index({ institutionId: 1, studentId: 1, scannedAt: -1 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

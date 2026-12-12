@@ -4,6 +4,7 @@ import { Eye, EyeOff, User, Lock, KeyRound } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
+import { apiService } from "../../services/api";
 
 export function LoginForm({ initialRegister = false }) {
   const [searchParams] = useSearchParams();
@@ -17,6 +18,10 @@ export function LoginForm({ initialRegister = false }) {
     username: "",
     password: "",
   });
+  const [institutions, setInstitutions] = useState([]);
+  const [organizationUnits, setOrganizationUnits] = useState({});
+  const [institutionCode, setInstitutionCode] = useState("DBU");
+  const [institutionsLoading, setInstitutionsLoading] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showRegister, setShowRegister] = useState(initialRegister || modeParam === "register");
@@ -29,7 +34,58 @@ export function LoginForm({ initialRegister = false }) {
     year: yearParam,
     phoneNumber: "",
     email: "",
+    registrationData: {},
   });
+  const selectedInstitution = institutions.find((institution) => institution.code === institutionCode);
+
+  useEffect(() => {
+    let active = true;
+    const unitFields = (selectedInstitution?.registrationFields || []).filter(
+      (field) => field.type === "organization_unit"
+    );
+    if (!selectedInstitution || unitFields.length === 0) {
+      setOrganizationUnits({});
+      return () => { active = false; };
+    }
+
+    Promise.all(unitFields.map(async (field) => {
+      const response = await apiService.getPublicOrganizationUnits(
+        selectedInstitution.code,
+        field.organizationUnitType
+      );
+      return [field.key, response.organizationUnits || []];
+    }))
+      .then((entries) => {
+        if (active) setOrganizationUnits(Object.fromEntries(entries));
+      })
+      .catch(() => {
+        if (active) {
+          setOrganizationUnits({});
+          toast.error("Unable to load this institution's academic units");
+        }
+      });
+    return () => { active = false; };
+  }, [selectedInstitution]);
+
+  useEffect(() => {
+    let active = true;
+    apiService.getPublicInstitutions()
+      .then((response) => {
+        if (!active) return;
+        const available = response.institutions || [];
+        setInstitutions(available);
+        if (available.length && !available.some((institution) => institution.code === institutionCode)) {
+          setInstitutionCode(available[0].code);
+        }
+      })
+      .catch(() => {
+        if (active) toast.error("Unable to load the institution list");
+      })
+      .finally(() => {
+        if (active) setInstitutionsLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (studentIdParam || nameParam) {
@@ -49,8 +105,20 @@ export function LoginForm({ initialRegister = false }) {
   const { login, register } = useAuth();
 
   const validateUsername = (username) => {
-    const regex = /^dbu\d{6,8}$/i;
-    return regex.test(username);
+    const policy = selectedInstitution?.studentIdPolicy;
+    if (!policy) return false;
+    if (policy.minLength && username.length < policy.minLength) return false;
+    if (policy.maxLength && username.length > policy.maxLength) return false;
+    if (policy.format === "digits") return /^\d+$/.test(username);
+    if (policy.format === "alphanumeric") return /^[a-z0-9]+$/i.test(username);
+    if (policy.format === "regex") {
+      try {
+        return new RegExp(policy.pattern, policy.caseSensitive ? "" : "i").test(username);
+      } catch {
+        return false;
+      }
+    }
+    return false;
   };
 
   const validatePassword = (password) => {
@@ -88,7 +156,7 @@ export function LoginForm({ initialRegister = false }) {
         return;
       }
 
-      const result = await login(formData.username, formData.password);
+      const result = await login(formData.username, formData.password, institutionCode);
 
       if (result && result.isAdmin) {
         toast.success("Admin login successful");
@@ -133,13 +201,14 @@ export function LoginForm({ initialRegister = false }) {
         return;
       }
 
-      if (!registerData.name || !registerData.department || !registerData.year) {
-        toast.error("Please fill all required fields");
+      if (!registerData.name) {
+        toast.error("Please enter your full name");
         setIsLoading(false);
         return;
       }
 
       await register({
+        institutionCode,
         username: registerData.username.trim().toLowerCase(),
         password: registerData.password,
         name: registerData.name.trim(),
@@ -147,6 +216,7 @@ export function LoginForm({ initialRegister = false }) {
         year: registerData.year,
         phoneNumber: registerData.phoneNumber.trim() || undefined,
         email: registerData.email.trim() || undefined,
+        registrationData: registerData.registrationData,
       });
       toast.success("Registration successful");
       
@@ -189,8 +259,8 @@ export function LoginForm({ initialRegister = false }) {
             className="mx-auto w-24 h-24 flex items-center justify-center mb-5 p-2 rounded-full bg-white shadow-lg shadow-sky-500/10 border border-slate-100 ring-4 ring-sky-50/80"
           >
             <img
-              src="/images/dblogo.png"
-              alt="Debre Berhan University Crest"
+              src={selectedInstitution?.branding?.logoUrl || "/images/dblogo.png"}
+              alt={`${selectedInstitution?.officialName || "TemariNet"} logo`}
               className="w-full h-full object-contain rounded-full hover:scale-105 transition-transform duration-300"
             />
           </motion.div>
@@ -200,12 +270,14 @@ export function LoginForm({ initialRegister = false }) {
               TEMARINET
             </div>
             <h2 className="text-3xl font-extrabold text-gray-900 mb-1">
-              {showRegister ? "Register for TemariNet" : "Sign In to TemariNet"}
+              {showRegister
+                ? `Register for ${selectedInstitution?.officialName || "TemariNet"}`
+                : `Sign In to ${selectedInstitution?.officialName || "TemariNet"}`}
             </h2>
             <p className="text-gray-600 text-sm">
               {showRegister
-                ? "Join Debre Berhan University's Student Union Portal"
-                : "Please enter your university credentials"}
+                ? `Join ${selectedInstitution?.officialName || "your institution"} on TemariNet`
+                : "Use your institution and student credentials"}
             </p>
           </div>
         </div>
@@ -218,6 +290,26 @@ export function LoginForm({ initialRegister = false }) {
           className="space-y-6"
           onSubmit={showRegister ? handleRegister : handleSubmit}
         >
+          <div>
+            <label htmlFor="institutionCode" className="block text-sm font-medium text-gray-700 mb-2">
+              Institution
+            </label>
+            <select
+              id="institutionCode"
+              value={institutionCode}
+              onChange={(event) => setInstitutionCode(event.target.value)}
+              disabled={institutionsLoading || institutions.length === 0 || isLoading}
+              required
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+            >
+              {institutions.map((institution) => (
+                <option key={institution.code} value={institution.code}>
+                  {institution.officialName}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Username */}
           <div>
             <label
@@ -233,17 +325,21 @@ export function LoginForm({ initialRegister = false }) {
                 name="username"
                 type="text"
                 required
-                maxLength={11}
+                maxLength={50}
                 autoComplete="username"
                 autoCapitalize="none"
                 value={showRegister ? registerData.username : formData.username}
                 onChange={handleInputChange}
                 className="pl-10 w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                placeholder={showRegister ? "dbu123456" : "University student ID"}
+                placeholder={selectedInstitution?.studentIdPolicy?.format === "regex"
+                  ? `Student ID (${selectedInstitution.studentIdPolicy.pattern || "institution format"})`
+                  : "Student ID"}
               />
             </div>
             <p className="mt-1 text-xs text-gray-500">
-              Use your student ID: “dbu” followed by 6 to 8 digits.
+              {selectedInstitution?.studentIdPolicy?.minLength || selectedInstitution?.studentIdPolicy?.maxLength
+                ? `Enter the student ID issued by ${selectedInstitution.officialName}.`
+                : "Enter the student ID issued by your institution."}
             </p>
           </div>
 
@@ -269,23 +365,73 @@ export function LoginForm({ initialRegister = false }) {
                 />
               </div>
 
+              {(selectedInstitution?.registrationFields || []).map((field) => (
+                <div key={field.key}>
+                  <label htmlFor={`registration-${field.key}`} className="block text-sm font-medium text-gray-700 mb-2">
+                    {field.label}{field.required ? " *" : ""}
+                  </label>
+                  {field.type === "organization_unit" ? (
+                    <select
+                      id={`registration-${field.key}`}
+                      required={field.required}
+                      value={registerData.registrationData[field.key] || ""}
+                      onChange={(event) => setRegisterData((prev) => ({
+                        ...prev,
+                        registrationData: { ...prev.registrationData, [field.key]: event.target.value },
+                      }))}
+                      className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Select {field.label}</option>
+                      {(organizationUnits[field.key] || []).map((unit) => (
+                        <option key={unit._id} value={unit._id}>{unit.name}</option>
+                      ))}
+                    </select>
+                  ) : field.type === "select" ? (
+                    <select
+                      id={`registration-${field.key}`}
+                      required={field.required}
+                      value={registerData.registrationData[field.key] || ""}
+                      onChange={(event) => setRegisterData((prev) => ({
+                        ...prev,
+                        registrationData: { ...prev.registrationData, [field.key]: event.target.value },
+                      }))}
+                      className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Select {field.label}</option>
+                      {(field.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      id={`registration-${field.key}`}
+                      type={field.type === "number" || field.type === "date" ? field.type : "text"}
+                      required={field.required}
+                      value={registerData.registrationData[field.key] || ""}
+                      onChange={(event) => setRegisterData((prev) => ({
+                        ...prev,
+                        registrationData: { ...prev.registrationData, [field.key]: event.target.value },
+                      }))}
+                      className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                  )}
+                </div>
+              ))}
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label
                     htmlFor="department"
                     className="block text-sm font-medium text-gray-700 mb-2"
                   >
-                    Department *
+                    Department, program, or trade
                   </label>
                   <input
                     id="department"
                     name="department"
                     type="text"
-                    required
                     value={registerData.department}
                     onChange={handleInputChange}
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                    placeholder="Enter your department"
+                    placeholder="Enter your academic unit"
                   />
                 </div>
 
@@ -294,23 +440,18 @@ export function LoginForm({ initialRegister = false }) {
                     htmlFor="year"
                     className="block text-sm font-medium text-gray-700 mb-2"
                   >
-                    Year *
+                    Year / level
                   </label>
-                  <select
+                  <input
                     id="year"
                     name="year"
-                    required
+                    type="text"
+                    maxLength={50}
                     value={registerData.year}
                     onChange={handleInputChange}
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                  >
-                    <option value="">Select Year</option>
-                    <option value="1st Year">1st Year</option>
-                    <option value="2nd Year">2nd Year</option>
-                    <option value="3rd Year">3rd Year</option>
-                    <option value="4th Year">4th Year</option>
-                    <option value="5th Year">5th Year</option>
-                  </select>
+                    placeholder="e.g. Year 2 or Level 3"
+                  />
                 </div>
               </div>
 
@@ -347,7 +488,7 @@ export function LoginForm({ initialRegister = false }) {
                     value={registerData.email}
                     onChange={handleInputChange}
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-                    placeholder="DBU.email@dbu.edu.et"
+                    placeholder="Email address"
                   />
                 </div>
               </div>
@@ -426,7 +567,7 @@ export function LoginForm({ initialRegister = false }) {
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.98 }}
             type="submit"
-            disabled={isLoading}
+            disabled={isLoading || institutionsLoading || institutions.length === 0}
             className="w-full py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isLoading ? (

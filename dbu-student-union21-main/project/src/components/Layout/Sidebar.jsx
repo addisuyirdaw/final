@@ -50,6 +50,11 @@ export function Sidebar({
   };
 
   const userIdentifier = (user ? user.studentId || user.username || "" : "").toLowerCase().trim();
+  const normalizedRole = String(user?.role || "").toLowerCase().replace(/[\s-]+/g, "_");
+  const isClubAdminOnly =
+    ["club_admin", "clubadmin", "club_administrator"].includes(normalizedRole) ||
+    userIdentifier === "dbu10101040";
+  const hasStudentFacingRole = normalizedRole === "student";
 
   const isInstitutionalRole = Boolean(
     user &&
@@ -112,8 +117,8 @@ export function Sidebar({
       items: [
         { name: "Home", href: "/dashboard", icon: Home },
         { name: "Discover Clubs", href: "/clubs", icon: Compass },
-        { name: "My Clubs", href: "/my-clubs", icon: Layers },
-        { name: "My Certificates", href: "/my-certificates", icon: Award },
+        ...(!isClubAdminOnly ? [{ name: "My Clubs", href: "/my-clubs", icon: Layers }] : []),
+        ...(hasStudentFacingRole ? [{ name: "My Certificates", href: "/my-certificates", icon: Award }] : []),
         { name: "Events", href: "/events", icon: Calendar },
         { name: "Notifications", href: "/notifications", icon: Bell, badge: totalNotifications },
         { name: "Profile", href: "/profile", icon: User }
@@ -126,7 +131,7 @@ export function Sidebar({
             items: [
               {
                 name: "Manage Assigned Club",
-                href: user?.clubId ? `/clubs/${user.clubId}/manage` : "/my-clubs",
+                href: user?.clubId ? `/clubs/${user.clubId}/manage` : "/clubs",
                 icon: Shield
               }
             ]
@@ -158,8 +163,8 @@ export function Sidebar({
       group: "STUDENT LIFE",
       items: [
         { name: "Clubs & Organizations", href: "/clubs", icon: Users },
-        { name: "My Clubs", href: "/my-clubs", icon: Layers },
-        { name: "My Certificates", href: "/my-certificates", icon: Award },
+        ...(!isClubAdminOnly ? [{ name: "My Clubs", href: "/my-clubs", icon: Layers }] : []),
+        ...(hasStudentFacingRole ? [{ name: "My Certificates", href: "/my-certificates", icon: Award }] : []),
         { name: "Events", href: "/events", icon: Calendar },
         { name: "Cross-Campus Hub", href: "/cross-campus", icon: Building2 },
         { name: "Elections", href: "/elections", icon: Vote }

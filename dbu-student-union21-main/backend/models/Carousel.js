@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const carouselSchema = new mongoose.Schema({
   imageUrl: {
@@ -35,5 +36,7 @@ const carouselSchema = new mongoose.Schema({
 
 carouselSchema.index({ order: 1 });
 carouselSchema.index({ isActive: 1 });
+
+carouselSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('Carousel', carouselSchema);

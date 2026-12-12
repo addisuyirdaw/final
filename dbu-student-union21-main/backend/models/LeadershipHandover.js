@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const leadershipHandoverSchema = new mongoose.Schema({
   club: {
@@ -63,5 +64,8 @@ leadershipHandoverSchema.index({ club: 1 });
 leadershipHandoverSchema.index({ outgoingPresident: 1 });
 leadershipHandoverSchema.index({ incomingPresident: 1 });
 leadershipHandoverSchema.index({ status: 1 });
+
+leadershipHandoverSchema.plugin(tenantOwnedPlugin);
+leadershipHandoverSchema.index({ institutionId: 1, club: 1, createdAt: -1 });
 
 module.exports = mongoose.model('LeadershipHandover', leadershipHandoverSchema);

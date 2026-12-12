@@ -49,6 +49,7 @@ beforeAll(async () => {
 
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 });
 
 afterAll(async () => {
@@ -60,6 +61,7 @@ afterAll(async () => {
 beforeEach(async () => {
   jest.clearAllMocks();
   await mongoose.connection.db.dropDatabase();
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 
   const pw = await bcrypt.hash('TestPass123!', 10);
 
@@ -238,6 +240,93 @@ describe('Phase 2 Hardening & Bug Fix Regression Suite', () => {
       location: 'Debre Berhan',
     });
 
+    const clubRepresentative = await User.create({
+      name: 'Assigned Club Representative',
+      username: 'dbu30000090',
+      email: 'clubrep@example.com',
+      password: 'TestPass123!',
+      role: 'club_rep',
+      clubId: club._id,
+      isActive: true,
+    });
+    club.members.push({
+      user: clubRepresentative._id,
+      studentId: clubRepresentative.username,
+      fullName: clubRepresentative.name,
+      department: 'Computer Science',
+      year: '3rd Year',
+      role: 'officer',
+      status: 'approved',
+    });
+    await club.save();
+
+    const validApplication = await request(app)
+      .post('/api/grants/apply')
+      .set('Authorization', `Bearer ${signToken(clubRepresentative)}`)
+      .send({
+        title: 'Assigned club application',
+        amountRequested: 1500,
+        purpose: 'A locally scoped application for review',
+        clubId: club._id,
+      });
+    expect(validApplication.status).toBe(201);
+    expect(validApplication.body.grant.universityId._id).toBe(String(dbuUniv._id));
+    expect(validApplication.body.grant.clubId._id).toBe(String(club._id));
+    expect(validApplication.body.grant.statusHistory[0].toStatus).toBe('PENDING');
+
+    const assignedClubAdmin = await User.create({
+      name: 'Assigned Club Administrator',
+      username: 'dbu30000091',
+      email: 'clubadmin@example.com',
+      password: 'TestPass123!',
+      role: 'club_admin',
+      clubId: club._id,
+      isActive: true,
+    });
+    const assignedClubGrant = await MicroGrant.create({
+      title: 'Assigned club review',
+      purpose: 'Review must remain within the assigned club',
+      category: 'TECHNOLOGY_INNOVATION',
+      universityId: dbuUniv._id,
+      clubId: club._id,
+      amountRequested: 1500,
+      applicantId: studentA._id,
+      status: 'PENDING',
+    });
+    const clubAdminToken = signToken(assignedClubAdmin);
+    const clubAdminReview = await request(app)
+      .patch(`/api/grants/${assignedClubGrant._id}/status`)
+      .set('Authorization', `Bearer ${clubAdminToken}`)
+      .send({ status: 'UNDER_REVIEW', reviewNotes: 'Assigned club review' });
+    expect(clubAdminReview.status).toBe(200);
+
+    const otherClub = await Club.create({
+      name: 'Other Audit Club',
+      description: 'Separate club for access-boundary tests',
+      category: 'Technology',
+      founded: '2022',
+      status: 'active',
+    });
+    const otherClubGrant = await MicroGrant.create({
+      title: 'Other club application',
+      purpose: 'Must not be visible to a different club administrator',
+      category: 'TECHNOLOGY_INNOVATION',
+      universityId: dbuUniv._id,
+      clubId: otherClub._id,
+      amountRequested: 1500,
+      applicantId: studentA._id,
+      status: 'PENDING',
+    });
+    const crossClubReview = await request(app)
+      .patch(`/api/grants/${otherClubGrant._id}/status`)
+      .set('Authorization', `Bearer ${clubAdminToken}`)
+      .send({ status: 'UNDER_REVIEW' });
+    expect(crossClubReview.status).toBe(403);
+    const crossClubDetail = await request(app)
+      .get(`/api/grants/${otherClubGrant._id}`)
+      .set('Authorization', `Bearer ${clubAdminToken}`);
+    expect(crossClubDetail.status).toBe(403);
+
     const pendingGrant = await MicroGrant.create({
       title: 'Unpublished Innovation',
       purpose: 'Draft grant application details',
@@ -247,6 +336,55 @@ describe('Phase 2 Hardening & Bug Fix Regression Suite', () => {
       applicantId: studentA._id,
       status: 'PENDING',
     });
+
+    const regularStudentApplication = await request(app)
+      .post('/api/grants/apply')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Unassigned grant request',
+        amountRequested: 1000,
+        purpose: 'A regular member cannot submit a grant application',
+        clubId: club._id,
+      });
+    expect(regularStudentApplication.status).toBe(403);
+
+    const disbursementCountBefore = await Transaction.countDocuments({
+      category: 'GRANT_DISBURSEMENT',
+    });
+    const unapprovedDisbursement = await request(app)
+      .patch(`/api/grants/${pendingGrant._id}/status`)
+      .set('Authorization', `Bearer ${regularAdminToken}`)
+      .send({ status: 'DISBURSED' });
+    expect(unapprovedDisbursement.status).toBe(503);
+    expect(await Transaction.countDocuments({ category: 'GRANT_DISBURSEMENT' }))
+      .toBe(disbursementCountBefore);
+    expect((await MicroGrant.findById(pendingGrant._id)).status).toBe('PENDING');
+
+    const beginReview = await request(app)
+      .patch(`/api/grants/${pendingGrant._id}/status`)
+      .set('Authorization', `Bearer ${regularAdminToken}`)
+      .send({ status: 'UNDER_REVIEW', reviewNotes: 'Local review test' });
+    expect(beginReview.status).toBe(200);
+    expect(beginReview.body.grant.statusHistory.map((entry) => entry.toStatus)).toEqual([
+      'UNDER_REVIEW',
+    ]);
+
+    const unconfiguredApproval = await request(app)
+      .patch(`/api/grants/${pendingGrant._id}/status`)
+      .set('Authorization', `Bearer ${regularAdminToken}`)
+      .send({ status: 'APPROVED', amountApproved: 15000 });
+    expect(unconfiguredApproval.status).toBe(503);
+    expect((await MicroGrant.findById(pendingGrant._id)).status).toBe('UNDER_REVIEW');
+
+    const rejectGrant = await request(app)
+      .patch(`/api/grants/${pendingGrant._id}/status`)
+      .set('Authorization', `Bearer ${regularAdminToken}`)
+      .send({ status: 'REJECTED', reviewNotes: 'Local rejection test' });
+    expect(rejectGrant.status).toBe(200);
+    expect(rejectGrant.body.grant.statusHistory.map((entry) => entry.toStatus)).toEqual([
+      'UNDER_REVIEW',
+      'REJECTED',
+    ]);
 
     const publicPendingGrant = await request(app).get(`/api/grants/${pendingGrant._id}`);
     expect(publicPendingGrant.status).toBe(403);
@@ -265,6 +403,9 @@ describe('Phase 2 Hardening & Bug Fix Regression Suite', () => {
     const publicApprovedGrant = await request(app).get(`/api/grants/${approvedGrant._id}`);
     expect(publicApprovedGrant.status).toBe(200);
     expect(publicApprovedGrant.body.grant.applicantId.email).toBeUndefined();
+    const publicGrantList = await request(app).get('/api/grants');
+    expect(publicGrantList.body.stats.totalApplications).toBe(publicGrantList.body.grants.length);
+    expect(publicGrantList.body.stats.statusCounts.PENDING).toBe(0);
 
     const overCapRes = await request(app)
       .patch(`/api/grants/${approvedGrant._id}/status`)

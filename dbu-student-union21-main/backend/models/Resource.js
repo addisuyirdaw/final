@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const resourceSchema = new mongoose.Schema({
   name: {
@@ -38,5 +39,8 @@ const resourceSchema = new mongoose.Schema({
 resourceSchema.index({ isActive: 1 });
 resourceSchema.index({ type: 1, isActive: 1 });
 resourceSchema.index({ name: 'text' });
+
+resourceSchema.plugin(tenantOwnedPlugin);
+resourceSchema.index({ institutionId: 1, type: 1, isActive: 1 });
 
 module.exports = mongoose.model('Resource', resourceSchema);

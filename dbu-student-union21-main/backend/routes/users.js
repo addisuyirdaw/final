@@ -4,7 +4,6 @@ const User = require('../models/User');
 const {
   protect,
   adminOnly,
-  superAdminOnly,
   isSuperAdmin,
   MANAGED_CAMPUSES,
   normalizeCampus
@@ -12,6 +11,18 @@ const {
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
+
+const canManageAccess = (user) =>
+  user?.role === 'system_admin' ||
+  (user?.role === 'platform_admin' && user.platformAdmin === true);
+
+const accessManagementOnly = (req, res, next) => {
+  if (canManageAccess(req.user)) return next();
+  return res.status(403).json({
+    success: false,
+    message: 'Only a System Administrator can assign administrative roles or privileges.'
+  });
+};
 
 // Emergency account inspection, unlocking, and password recovery are handled exclusively
 // via the authenticated admin routes below (GET /:id, POST /:id/unlock, POST /:id/reset-password)
@@ -22,11 +33,19 @@ const router = express.Router();
 router.post('/', protect, adminOnly, async (req, res) => {
   try {
     const { name, nameAm, username, email, password, role, managedCampus, department, year, isAdmin, phoneNumber } = req.body;
+    const requestedRole = role || 'student';
 
-    if (role === 'campus_admin' && !isSuperAdmin(req.user)) {
+    if ((requestedRole !== 'student' || isAdmin === true) && !canManageAccess(req.user)) {
       return res.status(403).json({
         success: false,
-        message: 'Access denied. Only Super Admin can create Campus Admin accounts.'
+        message: 'Only a System Administrator can assign administrative roles or privileges.'
+      });
+    }
+
+    if (role === 'campus_admin' && !canManageAccess(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Only a System Administrator can create Campus Admin accounts.'
       });
     }
 
@@ -60,7 +79,7 @@ router.post('/', protect, adminOnly, async (req, res) => {
       username,
       email,
       password, // Will be hashed by pre-save hook
-      role: role || 'student',
+      role: requestedRole,
       managedCampus: resolvedManagedCampus,
       department,
       year,
@@ -342,6 +361,15 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       });
     }
 
+    const roleChanged = role !== undefined && role !== user.role;
+    const adminPrivilegeChanged = typeof isAdmin === 'boolean' && isAdmin !== user.isAdmin;
+    if ((roleChanged || adminPrivilegeChanged) && !canManageAccess(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only a System Administrator can assign administrative roles or privileges.'
+      });
+    }
+
     // Check if email is being changed and if it already exists
     if (email && email !== user.email) {
       const existingUser = await User.findOne({ email, _id: { $ne: req.params.id } });
@@ -367,7 +395,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     const targetRole = role || user.role;
     if (role === 'campus_admin' || managedCampus !== undefined || user.role === 'campus_admin') {
-      if (!isSuperAdmin(req.user)) {
+      if (!canManageAccess(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Access denied. Only Super Admin can manage Campus Admin assignments.'
@@ -391,7 +419,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
     const updatedUser = await User.findByIdAndUpdate(
       req.params.id,
       { $set: updateFields },
-      { new: true, runValidators: false }
+      { new: true, runValidators: true }
     ).select('-password');
 
     return res.json({
@@ -423,10 +451,10 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
   }
 });
 
-// @desc    Assign or revoke Campus Admin role and managedCampus (Super Admin only)
+// @desc    Assign or revoke Campus Admin role and managedCampus (System Administrator only)
 // @route   PATCH /api/users/:id/campus-admin
 // @access  Private/Super Admin
-router.patch('/:id/campus-admin', protect, superAdminOnly, async (req, res) => {
+router.patch('/:id/campus-admin', protect, accessManagementOnly, async (req, res) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {

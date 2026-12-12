@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const departmentSchema = new mongoose.Schema({
   name: {
@@ -12,5 +13,8 @@ const departmentSchema = new mongoose.Schema({
     default: Date.now
   }
 });
+
+departmentSchema.plugin(tenantOwnedPlugin);
+departmentSchema.index({ institutionId: 1, name: 1 });
 
 module.exports = mongoose.model('Department', departmentSchema);

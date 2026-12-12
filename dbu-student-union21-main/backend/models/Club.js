@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const CLUB_CATEGORIES = require('../../project/shared/clubCategories.json');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const eventSchema = new mongoose.Schema({
   title: {
@@ -105,6 +106,12 @@ const clubSchema = new mongoose.Schema({
     unique: true,
     maxlength: [100, 'Club name cannot be more than 100 characters']
   },
+  nameAm: {
+    type: String,
+    trim: true,
+    default: '',
+    maxlength: [150, 'Amharic club name cannot be more than 150 characters']
+  },
   description: {
     type: String,
     required: [true, 'Please provide a club description'],
@@ -118,15 +125,14 @@ const clubSchema = new mongoose.Schema({
   },
   campus: {
     type: String,
-    enum: [
-      'Main Campus',
-      'Mehal Meda',
-      'Mehal Meda Campus',
-      'Asrat Woldeyes Tena Campus',
-      'Asrat Woldeyes Health Science Campus'
-    ],
     default: 'Main Campus',
+    maxlength: 150,
     trim: true
+  },
+  organizationUnitId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'OrganizationUnit',
+    default: null,
   },
   founded: {
     type: String,
@@ -344,5 +350,8 @@ clubSchema.pre('save', function (next) {
   }
   next();
 });
+
+clubSchema.plugin(tenantOwnedPlugin);
+clubSchema.index({ institutionId: 1, name: 1 });
 
 module.exports = mongoose.model('Club', clubSchema);

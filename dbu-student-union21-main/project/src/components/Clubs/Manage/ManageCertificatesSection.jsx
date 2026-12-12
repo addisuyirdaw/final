@@ -12,6 +12,7 @@ import {
 import toast from "react-hot-toast";
 import { apiService } from "../../../services/api";
 import { getPublicVerificationUrl } from "../../../utils/verification";
+import CertificateTemplate from "../../CertificateTemplate";
 
 const formatDate = (value) => {
   if (!value) return "—";
@@ -52,6 +53,7 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
   const [error, setError] = useState("");
   const [issuingMembers, setIssuingMembers] = useState({});
   const [updatingIssuance, setUpdatingIssuance] = useState(false);
+  const [previewData, setPreviewData] = useState(null);
   const issuanceLocks = useRef(new Set());
   const issuanceEnabled = club?.certificateDownloadEnabled !== false;
 
@@ -104,23 +106,22 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
     loadData();
   }, [loadData]);
 
-  const issueCertificate = async (member) => {
+  const previewCertificate = async (member) => {
     const memberId = getMemberUserId(member);
     if (!memberId) {
       toast.error("This membership is not linked to a student account.");
       return;
     }
     if (issuanceLocks.current.has(memberId)) return;
-
     issuanceLocks.current.add(memberId);
     setIssuingMembers((current) => ({ ...current, [memberId]: true }));
     try {
-      const eligibilityResponse = await apiService.verifyCertificateEligibility(clubId, memberId);
-      if (!eligibilityResponse?.success || !eligibilityResponse.eligible) {
-        throw new Error(eligibilityResponse?.message || "This member is not currently eligible.");
+      const response = await apiService.previewCertificate({ studentId: memberId, clubId });
+      if (!response?.success || !response.data) {
+        const missing = response?.missingRequirements?.join(" ");
+        throw new Error(missing || response?.message || "Certificate preview could not be prepared.");
       }
-
-      const role = getCertificateRole(eligibilityResponse);
+      const role = getCertificateRole(eligibility[memberId]);
       const existingCertificate = certificates.find(
         (certificate) =>
           String(certificate.studentId) === memberId &&
@@ -132,64 +133,51 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
         return;
       }
 
-      const joinedAt = member.joinedAt || member.createdAt || new Date().toISOString();
-      const issuedAt = new Date();
-      const formatServiceDate = (value) => {
-        const date = new Date(value);
-        return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-GB");
-      };
-      const roleAm = role === "Club Representative" ? "የክለብ ተወካይ" : "ንቁ አባል";
-      const result = await apiService.issueCertificate({
+      setPreviewData({
+        ...response.data,
+        isPreview: true,
         studentId: memberId,
         clubId,
         role,
-        roleAm,
-        clubNameAm: club.nameAm || club.name,
-        joinedAt,
-        startDateGC: formatServiceDate(joinedAt),
-        endDateGC: formatServiceDate(issuedAt),
       });
+    } catch (previewError) {
+      toast.error(previewError.message || "Certificate preview could not be prepared.");
+    } finally {
+      issuanceLocks.current.delete(memberId);
+      setIssuingMembers((current) => {
+        const next = { ...current };
+        delete next[memberId];
+        return next;
+      });
+    }
+  };
 
-      const certificateNumber =
-        typeof result?.certificate?.certificateNumber === "string"
-          ? result.certificate.certificateNumber.trim()
-          : "";
-      const verificationCode =
-        typeof result?.certificate?.verificationCode === "string"
-          ? result.certificate.verificationCode.trim()
-          : "";
-      if (!result?.success || !certificateNumber || !verificationCode) {
+  const issueCertificate = async () => {
+    const memberId = previewData?.studentId;
+    if (!memberId || !previewData?.role || issuanceLocks.current.has(memberId)) return;
+    issuanceLocks.current.add(memberId);
+    setIssuingMembers((current) => ({ ...current, [memberId]: true }));
+    try {
+      const result = await apiService.issueCertificate({
+        studentId: memberId,
+        clubId,
+        role: previewData.role,
+      });
+      const certificateNumber = result?.certificate?.certificateNumber?.trim() || "";
+      const verificationCode = result?.certificate?.verificationCode?.trim() || "";
+      if (!result?.success || !certificateNumber || !verificationCode || !result.presentation) {
         throw new Error(result?.message || "The official registry did not confirm this certificate.");
       }
-
-      const newCertificate = {
-        ...result.certificate,
-        certificateNumber,
-        verificationCode,
+      const certificateData = {
+        ...result.presentation,
+        isPreview: false,
         studentId: memberId,
-        studentName: result.certificate.studentName || getMemberName(member),
-        studentUsername: result.certificate.studentUsername || getMemberStudentId(member),
         clubId,
-        clubName: result.certificate.clubName || club.name,
-        role: result.certificate.role || role,
-        status: result.certificate.status || "VALID",
-        issueDate: result.certificate.issueDate || issuedAt.toISOString(),
+        role: previewData.role,
       };
-      setCertificates((current) => [
-        newCertificate,
-        ...current.filter(
-          (certificate) => certificate.certificateNumber !== certificateNumber
-        ),
-      ]);
-      setEligibility((current) => ({
-        ...current,
-        [memberId]: { ...eligibilityResponse, eligible: false },
-      }));
-      toast.success(
-        result.isExisting
-          ? "Existing certificate retrieved from the registry."
-          : "Certificate issued and registered."
-      );
+      setPreviewData(certificateData);
+      await loadData(true);
+      toast.success(result.isExisting ? "Existing certificate retrieved from the registry." : "Certificate issued and registered.");
     } catch (issueError) {
       toast.error(issueError.message || "Certificate issuance failed.");
     } finally {
@@ -369,18 +357,18 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => issueCertificate(member)}
+                                onClick={() => previewCertificate(member)}
                                 disabled={isIssuing || !memberId || !issuanceEnabled}
                                 className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                               >
-                                {isIssuing ? "Issuing…" : `Issue ${role === "Club Representative" ? "representative " : ""}certificate`}
+                                {isIssuing ? "Preparing…" : `Preview ${role === "Club Representative" ? "representative " : ""}certificate`}
                               </button>
                             </>
                           ) : hasValidCertificate ? (
                             <span className="text-emerald-700">Already issued</span>
                           ) : (
-                            <span className="text-amber-800" title={check.message}>
-                              Not eligible · {check.percentage ?? 0}% attendance
+                            <span className="text-amber-800" title={check.missingRequirements?.join(" ") || check.message}>
+                              Not eligible · {check.missingRequirements?.join(" ") || check.message || `${check.percentage ?? 0}% attendance`}
                             </span>
                           )}
                         </div>
@@ -449,6 +437,16 @@ export function ManageCertificatesSection({ club, onClubUpdated }) {
           </div>
         )}
       </div>
+      {previewData && (
+        <div className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950">
+          <CertificateTemplate
+            data={previewData}
+            onIssue={previewData.isPreview ? issueCertificate : undefined}
+            issueBusy={Boolean(issuingMembers[previewData.studentId])}
+            onDispose={() => setPreviewData(null)}
+          />
+        </div>
+      )}
     </section>
   );
 }

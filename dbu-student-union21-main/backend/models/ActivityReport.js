@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const activityReportSchema = new mongoose.Schema({
   club: {
@@ -104,5 +105,8 @@ const activityReportSchema = new mongoose.Schema({
 activityReportSchema.index({ club: 1, status: 1 });
 activityReportSchema.index({ status: 1 });
 activityReportSchema.index({ submittedBy: 1 });
+
+activityReportSchema.plugin(tenantOwnedPlugin);
+activityReportSchema.index({ institutionId: 1, club: 1, status: 1 });
 
 module.exports = mongoose.model('ActivityReport', activityReportSchema);

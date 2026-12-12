@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const reservationSchema = new mongoose.Schema({
   resourceId: {
@@ -48,5 +49,8 @@ reservationSchema.index({ resourceId: 1, startTime: 1, endTime: 1 });
 reservationSchema.index({ resourceId: 1, status: 1 });
 reservationSchema.index({ clubId: 1, eventId: 1 });
 reservationSchema.index({ startTime: 1 });
+
+reservationSchema.plugin(tenantOwnedPlugin);
+reservationSchema.index({ institutionId: 1, resourceId: 1, status: 1, startTime: 1 });
 
 module.exports = mongoose.model('Reservation', reservationSchema);

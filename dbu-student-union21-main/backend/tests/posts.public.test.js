@@ -34,6 +34,7 @@ beforeAll(async () => {
 
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 });
 
 afterAll(async () => {
@@ -44,6 +45,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await mongoose.connection.db.dropDatabase();
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
   const password = await bcrypt.hash('TestPass123!', 10);
 
   admin = await User.create({
@@ -139,6 +141,18 @@ describe('Public directive publisher privacy', () => {
     expect(response.body.post.author).toBeNull();
     expect(JSON.stringify(response.body)).not.toContain('clubs.admin.private@dbu.edu.et');
     expect(JSON.stringify(response.body)).not.toContain('system_admin');
+
+    const draft = await Post.create({
+      title: 'Unpublished internal draft',
+      content: 'Not available to campus administrators.',
+      type: 'Directive',
+      author: admin._id,
+      status: 'draft',
+    });
+    const hiddenDraft = await request(app)
+      .get(`/api/posts/${draft._id}`)
+      .set('Authorization', `Bearer ${campusAdminToken}`);
+    expect(hiddenDraft.status).toBe(404);
   });
 
   it('keeps directive creation and editing available to administrators', async () => {

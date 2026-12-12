@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const clubProposalSchema = new mongoose.Schema(
   {
@@ -66,14 +67,13 @@ const clubProposalSchema = new mongoose.Schema(
       },
       campus: {
         type: String,
-        enum: [
-          'Main Campus',
-          'Mehal Meda',
-          'Mehal Meda Campus',
-          'Asrat Woldeyes Tena Campus',
-          'Asrat Woldeyes Health Science Campus'
-        ],
         default: 'Main Campus',
+        maxlength: 150,
+      },
+      organizationUnitId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'OrganizationUnit',
+        default: null,
         trim: true
       },
       shortDescription: {
@@ -195,6 +195,9 @@ const clubProposalSchema = new mongoose.Schema(
 // Helpful indexes
 clubProposalSchema.index({ status: 1, createdAt: -1 });
 clubProposalSchema.index({ 'proposer.studentId': 1, 'proposedClub.name': 1 });
+
+clubProposalSchema.plugin(tenantOwnedPlugin);
+clubProposalSchema.index({ institutionId: 1, status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('ClubProposal', clubProposalSchema);
 

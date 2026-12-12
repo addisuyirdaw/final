@@ -10,6 +10,11 @@ const ClubRenewal = require('../models/ClubRenewal');
 const Resource = require('../models/Resource');
 const Reservation = require('../models/Reservation');
 const SystemConfig = require('../models/SystemConfig');
+const {
+  containsAmharic,
+  evaluateCertificateEligibility,
+  resolveCertificateSignatories,
+} = require('../utils/certificateService');
 const Attendance = require('../models/Attendance');
 const AttendanceSession = require('../models/AttendanceSession');
 const ClubAnnouncement = require('../models/ClubAnnouncement');
@@ -125,6 +130,7 @@ router.get('/', optionalAuth, async (req, res) => {
         id: club._id,
         _id: club._id,
         name: club.name,
+        nameAm: club.nameAm || '',
         description: club.description,
         category: club.category,
         campus: club.campus || 'Main Campus',
@@ -823,7 +829,25 @@ router.get('/:id', optionalAuth, async (req, res) => {
 // @access  Private/Admin or Campus Admin
 router.post('/', protect, clubAdminOnly, validateClub, async (req, res) => {
   try {
-    const { name, description, category, campus, founded, image, contactEmail, meetingSchedule, requirements } = req.body;
+    const {
+      name,
+      nameAm,
+      description,
+      category,
+      campus,
+      founded,
+      image,
+      contactEmail,
+      meetingSchedule,
+      requirements
+    } = req.body;
+
+    if (nameAm && !containsAmharic(nameAm)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Official club name must include Amharic characters.'
+      });
+    }
 
     if (req.user.role === 'campus_admin') {
       if (!normalizeCampus(req.user.managedCampus)) {
@@ -858,6 +882,7 @@ router.post('/', protect, clubAdminOnly, validateClub, async (req, res) => {
 
     const clubData = {
       name,
+      nameAm: typeof nameAm === 'string' ? nameAm.trim() : '',
       description,
       category,
       campus: resolvedCampus,
@@ -898,6 +923,7 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
       category,
       campus,
       image,
+      nameAm,
       coverImage,
       gallery,
       contactEmail,
@@ -905,6 +931,27 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
       requirements,
       status
     } = req.body;
+
+    if (name !== undefined && (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.trim().length > 100
+    )) {
+      return res.status(400).json({
+        success: false,
+        message: 'English club name is required and cannot exceed 100 characters.'
+      });
+    }
+    if (nameAm !== undefined && (
+      typeof nameAm !== 'string' ||
+      nameAm.trim().length > 150 ||
+      (nameAm.trim() && !containsAmharic(nameAm))
+    )) {
+      return res.status(400).json({
+        success: false,
+        message: 'Official club name must be text of 150 characters or fewer and include Amharic characters when provided.'
+      });
+    }
 
     const club = await Club.findById(req.params.id);
     if (!club) {
@@ -922,9 +969,10 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
     }
 
     // Check if new name conflicts with existing club
-    if (name && name !== club.name) {
+    const normalizedName = name === undefined ? undefined : name.trim();
+    if (normalizedName && normalizedName !== club.name) {
       const existingClub = await Club.findOne({
-        name: { $regex: new RegExp(`^${name}$`, 'i') },
+        name: { $regex: new RegExp(`^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
         _id: { $ne: req.params.id }
       });
       if (existingClub) {
@@ -936,7 +984,8 @@ router.put('/:id', protect, clubLeader, async (req, res) => {
     }
 
     // Update fields
-    if (name !== undefined && String(name).trim()) club.name = String(name).trim();
+    if (normalizedName !== undefined) club.name = normalizedName;
+    if (nameAm !== undefined) club.nameAm = nameAm.trim();
     if (description !== undefined) club.description = description;
     if (category !== undefined && String(category).trim()) club.category = category;
     if (campus && VALID_CLUB_CAMPUSES.includes(campus)) {
@@ -2626,113 +2675,44 @@ router.get('/:clubId/certificate/verify', protect, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied. Not authorized to inspect another student certificate eligibility.' });
     }
     const userId = requestedUserId;
-
-    // ── Fetch cert gate rules from SystemConfig ───────────────────────────────
-    const SystemConfig = require('../models/SystemConfig');
-    let ruleFlags = {
-      graduationYearRequired: true,
-      activeMemberRequired: true,
-      attendanceRatioRequired: true,
-      portalActivityRequired: true
-    };
-    try {
-      const cfg = await SystemConfig.findOne({ _key: 'global' });
-      if (cfg) {
-        ruleFlags.graduationYearRequired  = cfg.graduationYearRequired  ?? true;
-        ruleFlags.activeMemberRequired    = cfg.activeMemberRequired    ?? true;
-        ruleFlags.attendanceRatioRequired = cfg.attendanceRatioRequired ?? true;
-        ruleFlags.portalActivityRequired  = cfg.portalActivityRequired  ?? true;
-      }
-    } catch (_) { /* safe fallback to all-required */ }
-
-    const isPresident = club.leadership && club.leadership.president && String(club.leadership.president) === String(userId);
-    const member = club.members.find(m => m.user && m.user.toString() === userId.toString() && m.status === 'approved');
-
-    if (!member && !isPresident) {
-      // Allow coordinator/admin to inspect global ruleFlags without claiming fake 100% eligibility
-      if (!req.query.userId && checkIsClubAuthorized(club, req.user)) {
-        return res.json({
-          success: true,
-          eligible: false,
-          percentage: 0,
-          required: club.minAttendanceForCertificate || 75,
-          attended: 0,
-          totalEvents: club.totalEventsHeld || 0,
-          studentName: req.user.name,
-          clubName: club.name,
-          isRepresentative: false,
-          certificateDownloadEnabled: club.certificateDownloadEnabled !== false,
-          ruleFlags,
-        });
-      }
-      return res.status(404).json({ success: false, message: 'Student is not an approved member of this club' });
+    const result = await evaluateCertificateEligibility(club, userId);
+    if (!result.member && !result.isRepresentative) {
+      return res.status(404).json({
+        success: false,
+        message: 'Student is not an approved member or club president.',
+        eligible: false,
+        missingRequirements: [result.message],
+      });
     }
 
-    const totalHeld = club.totalEventsHeld || 0;
-    const attended = member ? (member.attendanceCount || 0) : 0;
-    let percentage = 0;
-    if (member && totalHeld > 0) {
-      percentage = Math.round((attended / totalHeld) * 100);
-    }
-
-    const requiredPercent = club.minAttendanceForCertificate || 75;
-    const certsEnabled = club.certificateDownloadEnabled !== false;
-
-    // ── Build per-gate results ─────────────────────────────────────────────────
-    // Graduation Year gate: pass if not required, or always pass for members
-    // (we don't store graduation year; treat as passed when rule is Optional)
-    const gradPassed   = !ruleFlags.graduationYearRequired || true; // structural gate — pass when Optional, or always pass
-    const memberPassed = !ruleFlags.activeMemberRequired   || (member !== undefined || isPresident);
-    const attendPassed = !ruleFlags.attendanceRatioRequired || isPresident || (percentage >= requiredPercent);
-    const portalPassed = !ruleFlags.portalActivityRequired  || true; // structural gate — no portal metric stored; pass when Optional
-
-    const gates = {
-      graduationYear: {
-        label: 'Graduation Year Verification',
-        status: gradPassed   ? (!ruleFlags.graduationYearRequired  ? 'Bypassed' : 'Passed') : 'Failed',
-        bypassed: !ruleFlags.graduationYearRequired
-      },
-      activeMember: {
-        label: 'Club Membership Verification',
-        status: memberPassed ? (!ruleFlags.activeMemberRequired    ? 'Bypassed' : 'Passed') : 'Failed',
-        bypassed: !ruleFlags.activeMemberRequired
-      },
-      attendance: {
-        label: '75% Attendance Ratio Rule',
-        status: attendPassed ? (!ruleFlags.attendanceRatioRequired ? 'Bypassed' : 'Passed') : 'Failed',
-        bypassed: !ruleFlags.attendanceRatioRequired
-      },
-      portalActivity: {
-        label: 'Portal Active Usage Monitor',
-        status: portalPassed ? (!ruleFlags.portalActivityRequired  ? 'Bypassed' : 'Passed') : 'Failed',
-        bypassed: !ruleFlags.portalActivityRequired
-      }
-    };
-
-    const allGatesPassed = gradPassed && memberPassed && attendPassed && portalPassed;
-    const eligible = certsEnabled && allGatesPassed;
-
-    let studentName = member ? member.fullName : '';
-    if (!studentName && isPresident) {
-      const presUser = await User.findById(club.leadership.president);
-      studentName = presUser ? presUser.name : 'Representative';
-    }
+    const student = await User.findById(userId).select('name nameAm username');
+    if (!student) return res.status(404).json({ success: false, message: 'Student not found.' });
+    const missingRequirements = [...(result.missingRequirements || [])];
+    if (!containsAmharic(student.nameAm)) missingRequirements.push('Student official Amharic name is missing from the student profile.');
+    if (!containsAmharic(club.nameAm)) missingRequirements.push('Official Amharic club name is not configured.');
+    const configuredSignatories = await resolveCertificateSignatories();
+    missingRequirements.push(...configuredSignatories.errors);
+    const eligible = result.eligible && missingRequirements.length === 0;
 
     res.json({
       success: true,
       eligible,
-      percentage: isPresident ? 100 : percentage,
-      required: requiredPercent,
-      attended,
-      totalEvents: totalHeld,
-      studentName,
+      missingRequirements,
+      message: missingRequirements.join(' '),
+      percentage: result.percentage,
+      required: result.required,
+      attended: result.attended,
+      totalEvents: result.totalEvents,
+      studentName: student.name,
+      studentNameAm: student.nameAm || '',
       clubName: club.name,
-      isRepresentative: isPresident,
-      certificateDownloadEnabled: certsEnabled,
-      joinedAt: member?.joinedAt || member?.createdAt || null,  // ← start date
-      printDate: new Date().toISOString(),                      // ← end date (issue date)
-      ruleFlags,
-      gates
+      clubNameAm: club.nameAm || '',
+      isRepresentative: result.isRepresentative,
+      certificateDownloadEnabled: club.certificateDownloadEnabled !== false,
+      joinedAt: result.member?.joinedAt || result.member?.createdAt || null,
+      printDate: new Date().toISOString(),
+      ruleFlags: result.ruleFlags,
+      gates: result.gates,
     });
   } catch (error) {
     console.error('Verify certificate error:', error);

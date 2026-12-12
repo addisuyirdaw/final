@@ -12,6 +12,7 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
 
   const [formData, setFormData] = useState({
     name: club?.name || "",
+    nameAm: club?.nameAm || "",
     category: club?.category || "Academic",
     campus: getClubCampus(club),
     image: club?.image || "",
@@ -28,6 +29,7 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
   useEffect(() => {
     setFormData({
       name: club?.name || "",
+      nameAm: club?.nameAm || "",
       category: club?.category || "Academic",
       campus: getClubCampus(club),
       image: club?.image || "",
@@ -208,22 +210,42 @@ export function ManageOverviewSection({ club, currentUser, onClubUpdated }) {
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-sm font-bold text-slate-900">Club Profile Details</h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Changes appear immediately on the public club profile and directory.
+            Store approved English and Amharic names separately. Existing club names are not automatically changed.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Club Name *
+              Club Name (English) *
             </label>
             <input
               type="text"
               required
+              maxLength={100}
+              lang="en"
               value={formData.name}
               onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
+              placeholder="Enter the official English club name"
               className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
             />
+          </div>
+
+          <div>
+            <label htmlFor="club-name-am" className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Official Club Name (Amharic)
+            </label>
+            <input
+              id="club-name-am"
+              type="text"
+              maxLength={150}
+              lang="am"
+              value={formData.nameAm}
+              onChange={(e) => setFormData((p) => ({ ...p, nameAm: e.target.value }))}
+              placeholder="Enter the approved Amharic club name"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+            />
+            <p className="mt-1 text-xs text-slate-500">Required for bilingual certificate preview and issuance. Saving this field does not replace the English name.</p>
           </div>
 
           <div>

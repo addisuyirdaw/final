@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const postSchema = new mongoose.Schema({
   title: {
@@ -165,5 +166,8 @@ postSchema.pre('save', function (next) {
   }
   next();
 });
+
+postSchema.plugin(tenantOwnedPlugin);
+postSchema.index({ institutionId: 1, status: 1, date: -1 });
 
 module.exports = mongoose.model('Post', postSchema);

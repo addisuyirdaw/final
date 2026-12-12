@@ -28,18 +28,22 @@ const validateUserRegistration = [
     .isLength({ min: 2, max: 50 })
     .withMessage('Name must be between 2 and 50 characters'),
   body('username')
-    .matches(/^dbu\d{6,8}$/i)
-    .withMessage('Username must start with dbu followed by 8 digits'),
+    .trim()
+    .isLength({ min: 3, max: 50 })
+    .matches(/^[a-zA-Z0-9._-]+$/)
+    .withMessage('Username must be 3-50 characters using letters, numbers, dots, underscores, or hyphens'),
   body('email')
     .optional({ values: 'falsy' })
     .isEmail()
     .withMessage('Please provide a valid email'),
   body('department')
-    .notEmpty()
-    .withMessage('Department is required'),
+    .optional({ values: 'falsy' })
+    .isLength({ max: 100 })
+    .withMessage('Academic unit cannot exceed 100 characters'),
   body('year')
-    .isIn(['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'])
-    .withMessage('Please select a valid academic year'),
+    .optional({ values: 'falsy' })
+    .isLength({ max: 50 })
+    .withMessage('Academic level cannot exceed 50 characters'),
   body('password')
     .isLength({ min: 8 })
     .withMessage('Password must be at least 8 characters long')
@@ -50,8 +54,10 @@ const validateUserRegistration = [
 
 const validateUserLogin = [
   body('username')
-    .matches(/^dbu\d{6,8}$/i)
-    .withMessage('Username must start with dbu followed by 8 digits'),
+    .trim()
+    .isLength({ min: 3, max: 50 })
+    .matches(/^[a-zA-Z0-9._-]+$/)
+    .withMessage('Please provide a valid username or student ID'),
   body('password')
     .notEmpty()
     .withMessage('Password is required'),
@@ -84,7 +90,15 @@ const validateClub = [
   body('name')
     .trim()
     .notEmpty()
-    .withMessage('Club name is required'),
+    .withMessage('English club name is required')
+    .isLength({ max: 100 })
+    .withMessage('English club name cannot exceed 100 characters'),
+  body('nameAm')
+    .optional({ values: 'falsy' })
+    .isString()
+    .withMessage('Official Amharic club name must be text')
+    .isLength({ max: 150 })
+    .withMessage('Official Amharic club name cannot exceed 150 characters'),
   body('description')
     .trim()
     .notEmpty()

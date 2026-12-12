@@ -36,8 +36,8 @@ router.get('/', optionalAuth, async (req, res) => {
     // Build query
     let query = {};
 
-    // Only show published posts to non-admin users
-    if (!req.user || !req.user.isAdmin) {
+    // Only designated elevated roles may view unpublished posts.
+    if (!canViewInternalAttribution) {
       query.status = 'published';
     } else if (status) {
       query.status = status;
@@ -185,15 +185,17 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     // Check if post is published for non-admin users
-    if ((!req.user || !req.user.isAdmin) && post.status !== 'published') {
+    if (!canViewInternalAttribution && post.status !== 'published') {
       return res.status(404).json({
         success: false,
         message: 'Post not found'
       });
     }
 
-    // Increment views
-    await post.incrementViews();
+    // Saving a populated reference with a restricted projection can cast it back
+    // into the ObjectId path. Update the counter directly instead.
+    await Post.updateOne({ _id: post._id }, { $inc: { views: 1 } });
+    post.views += 1;
 
     return res.json({
       success: true,

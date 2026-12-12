@@ -40,6 +40,7 @@ beforeAll(async () => {
   expect(process.env.MONGODB_URI).toBeUndefined();
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 });
 
 afterAll(async () => {
@@ -51,6 +52,7 @@ afterAll(async () => {
 beforeEach(async () => {
   jest.clearAllMocks();
   await mongoose.connection.db.dropDatabase();
+  await require('../utils/seedDBUInstitution').seedDBUInstitution();
 
   const pw = await bcrypt.hash('TestPass123!', 10);
 

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const feedbackSchema = new mongoose.Schema({
   query: {
@@ -15,5 +16,7 @@ const feedbackSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+feedbackSchema.plugin(tenantOwnedPlugin);
 
 module.exports = mongoose.model('Feedback', feedbackSchema);

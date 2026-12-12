@@ -47,11 +47,21 @@ const jointEventSchema = new mongoose.Schema(
       required: [true, 'Lead university code is required'],
       uppercase: true,
     },
+    leadInstitutionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Institution',
+      default: null,
+      index: true,
+    },
     // Array of participating university codes (e.g. ["DBU","AAU","BDU"])
     participatingUniversities: {
       type: [String],
       default: [],
     },
+    participatingInstitutionIds: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Institution',
+    }],
     // The DBU user who proposed the event
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -64,6 +74,7 @@ const jointEventSchema = new mongoose.Schema(
         user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
         registeredAt: { type: Date, default: Date.now },
         universityCode: { type: String, uppercase: true },
+        institutionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution' },
       },
     ],
     maxParticipants: {

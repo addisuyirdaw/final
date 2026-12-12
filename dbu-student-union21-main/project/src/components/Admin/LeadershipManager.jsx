@@ -17,6 +17,10 @@ export const LeadershipManager = () => {
   const [formData, setFormData] = useState({
     name: "",
     title: "",
+    nameAm: "",
+    titleAm: "",
+    certificateSignatoryRole: "",
+    signatureUrl: "",
     pageGroup: "university_exec",
     department: "",
     background: "",
@@ -134,6 +138,10 @@ export const LeadershipManager = () => {
     setFormData({
       name: "",
       title: "",
+      nameAm: "",
+      titleAm: "",
+      certificateSignatoryRole: "",
+      signatureUrl: "",
       pageGroup: "university_exec",
       department: "",
       background: "",
@@ -151,6 +159,10 @@ export const LeadershipManager = () => {
     setFormData({
       name: profile.name,
       title: profile.title,
+      nameAm: profile.nameAm || "",
+      titleAm: profile.titleAm || "",
+      certificateSignatoryRole: profile.certificateSignatoryRole || "",
+      signatureUrl: profile.signatureUrl || "",
       pageGroup: profile.pageGroup || "university_exec",
       department: profile.department || "",
       background: profile.background || "",
@@ -172,6 +184,10 @@ export const LeadershipManager = () => {
       const data = new FormData();
       data.append("name", formData.name);
       data.append("title", formData.title);
+      data.append("nameAm", formData.nameAm);
+      data.append("titleAm", formData.titleAm);
+      data.append("certificateSignatoryRole", formData.certificateSignatoryRole);
+      data.append("signatureUrl", formData.signatureUrl);
       data.append("pageGroup", formData.pageGroup);
       data.append("department", formData.department);
       data.append("background", formData.background);
@@ -496,6 +512,60 @@ export const LeadershipManager = () => {
                           />
                         </div>
                       </div>
+
+                      <fieldset className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                        <legend className="px-1 text-sm font-bold text-blue-950">Official Certificate Signatory (optional)</legend>
+                        <p className="text-xs text-slate-600">Do not translate or guess official names and titles. Assign a role only when this person is formally authorized. The signature must be an approved HTTPS image or uploaded image path.</p>
+                        <div>
+                          <label className="mb-1 block text-sm font-medium text-gray-700">Certificate role</label>
+                          <select
+                            value={formData.certificateSignatoryRole}
+                            onChange={(e) => setFormData({ ...formData, certificateSignatoryRole: e.target.value })}
+                            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                          >
+                            <option value="">Not a certificate signatory</option>
+                            <option value="student_union_president">Student Union President</option>
+                            <option value="student_services_dean">Student Services Dean</option>
+                          </select>
+                        </div>
+                        {formData.certificateSignatoryRole && (
+                          <>
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                              <div>
+                                <label className="mb-1 block text-sm font-medium text-gray-700">Official Amharic name *</label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={formData.nameAm}
+                                  onChange={(e) => setFormData({ ...formData, nameAm: e.target.value })}
+                                  className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-sm font-medium text-gray-700">Official Amharic title *</label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={formData.titleAm}
+                                  onChange={(e) => setFormData({ ...formData, titleAm: e.target.value })}
+                                  className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-sm font-medium text-gray-700">Authorized signature image URL or /uploads/ path *</label>
+                              <input
+                                type="text"
+                                required
+                                value={formData.signatureUrl}
+                                onChange={(e) => setFormData({ ...formData, signatureUrl: e.target.value })}
+                                placeholder="https://... or /uploads/..."
+                                className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                              />
+                            </div>
+                          </>
+                        )}
+                      </fieldset>
 
                       <div className="grid grid-cols-2 gap-4">
                         <div>

@@ -1,5 +1,6 @@
 /** @format */
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const attendanceSessionSchema = new mongoose.Schema(
   {
@@ -79,5 +80,8 @@ const attendanceSessionSchema = new mongoose.Schema(
 
 // Auto-expire sessions after 24 hours
 attendanceSessionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 86400 });
+
+attendanceSessionSchema.plugin(tenantOwnedPlugin);
+attendanceSessionSchema.index({ institutionId: 1, shortCode: 1, isActive: 1 });
 
 module.exports = mongoose.model('AttendanceSession', attendanceSessionSchema);

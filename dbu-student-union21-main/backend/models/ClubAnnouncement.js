@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const clubAnnouncementSchema = new mongoose.Schema({
   clubId: {
@@ -60,5 +61,8 @@ const clubAnnouncementSchema = new mongoose.Schema({
 
 // Optimize lookups by clubId and sort by creation date
 clubAnnouncementSchema.index({ clubId: 1, createdAt: -1 });
+
+clubAnnouncementSchema.plugin(tenantOwnedPlugin);
+clubAnnouncementSchema.index({ institutionId: 1, clubId: 1, createdAt: -1 });
 
 module.exports = mongoose.model('ClubAnnouncement', clubAnnouncementSchema);

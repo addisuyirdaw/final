@@ -1,12 +1,29 @@
 /** @format */
 const express = require('express');
 const router = express.Router();
-const crypto = require('crypto');
 const MicroGrant = require('../models/MicroGrant');
-const Transaction = require('../models/Transaction');
 const University = require('../models/University');
 const Club = require('../models/Club');
-const { protect, optionalAuth } = require('../middleware/auth');
+const { protect, optionalAuth, isAssignedClubManager } = require('../middleware/auth');
+
+const hasGlobalGrantReviewRole = (user) =>
+  Boolean(user && [
+    'admin',
+    'superadmin',
+    'audit_finance',
+    'clubs_coordinator',
+    'academic_affairs',
+    'council_president',
+    'council_secretary',
+    'system_admin',
+  ].includes(user.role));
+
+const isAssignedClubReviewer = async (grant, user) => {
+  if (user?.role !== 'club_admin' || !grant?.clubId) return false;
+  const clubId = grant.clubId._id || grant.clubId;
+  const club = await Club.findById(clubId);
+  return isAssignedClubManager(club, user);
+};
 
 // @desc    Fetch micro-grants list (with filtering by status, university, club)
 // @route   GET /api/grants
@@ -30,19 +47,19 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     // --- SENSITIVE DATA PROTECTION ---
-    const isReviewer = req.user && (
-      req.user.isAdmin === true ||
-      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(req.user.role)
-    );
+    const isReviewer = hasGlobalGrantReviewRole(req.user);
 
     if (!isReviewer) {
       const publicStatuses = ['APPROVED', 'DISBURSED'];
       if (req.user) {
-        // Normal user (including club reps): can only see public grants + their own requests
-        query.$or = [
+        const visibleApplications = [
           { status: { $in: publicStatuses } },
-          { applicantId: req.user._id }
+          { applicantId: req.user._id },
         ];
+        if (req.user.role === 'club_admin' && req.user.clubId) {
+          visibleApplications.push({ clubId: req.user.clubId });
+        }
+        query.$or = visibleApplications;
       } else {
         // Unauthenticated: only see public grants
         query.status = { $in: publicStatuses };
@@ -67,7 +84,7 @@ router.get('/', optionalAuth, async (req, res) => {
     ]);
 
     // Aggregate statistics
-    const allGrants = await MicroGrant.find({}).lean();
+    const allGrants = await MicroGrant.find(query).lean();
     let totalFundingRequested = 0;
     let totalFundingDisbursed = 0;
     const statusCounts = {
@@ -162,39 +179,81 @@ router.post('/apply', protect, async (req, res) => {
       });
     }
 
-    const cleanAmount = parseFloat(amountRequested);
-    if (isNaN(cleanAmount) || cleanAmount < 50) {
+    if (req.user.role !== 'club_rep' || !req.user.clubId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an assigned Club Representative can submit an application for their club',
+      });
+    }
+
+    const assignedClubId = String(req.user.clubId);
+    if (clubId && String(clubId) !== assignedClubId) {
+      return res.status(403).json({
+        success: false,
+        message: "Applications can only be submitted for the representative's assigned club",
+      });
+    }
+
+    const club = await Club.findById(assignedClubId).select('_id members');
+    if (!club || !club.members.some((member) =>
+      member.user && String(member.user) === String(req.user._id) && member.status === 'approved'
+    )) {
+      return res.status(403).json({
+        success: false,
+        message: 'An approved membership in the assigned club is required',
+      });
+    }
+
+    const cleanAmount = Number(amountRequested);
+    if (!Number.isFinite(cleanAmount) || cleanAmount < 50) {
       return res.status(400).json({
         success: false,
         message: 'Requested amount must be at least 50 ETB',
       });
     }
 
-    // Resolve universityId: default to DBU if not supplied
-    let targetUnivId = universityId;
-    if (!targetUnivId) {
-      const defaultUniv = await University.findOne({ code: 'DBU' });
-      targetUnivId = defaultUniv?._id || null;
-    }
-
-    if (!targetUnivId) {
+    const parsedTimelineMonths = Number(timelineMonths);
+    if (!Number.isInteger(parsedTimelineMonths) || parsedTimelineMonths < 1 || parsedTimelineMonths > 12) {
       return res.status(400).json({
         success: false,
-        message: 'A valid university ID is required for the application',
+        message: 'timelineMonths must be a whole number between 1 and 12',
+      });
+    }
+
+    const institutionCode = req.institution?.code;
+    const mappedUniversity = institutionCode
+      ? await University.findOne({ code: institutionCode })
+      : null;
+    if (!mappedUniversity) {
+      return res.status(400).json({
+        success: false,
+        message: 'Financial institution mapping is not configured for this institution',
+      });
+    }
+    if (universityId && String(universityId) !== String(mappedUniversity._id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Applications cannot be submitted for another institution',
       });
     }
 
     const microGrant = await MicroGrant.create({
       title: title.trim(),
       applicantId: req.user._id,
-      clubId: clubId || null,
-      universityId: targetUnivId,
+      clubId: assignedClubId,
+      universityId: mappedUniversity._id,
       amountRequested: cleanAmount,
       amountApproved: 0,
       purpose: purpose.trim(),
       category,
-      timelineMonths: Math.min(12, Math.max(1, parseInt(timelineMonths, 10))),
+      timelineMonths: parsedTimelineMonths,
       status: 'PENDING',
+      statusHistory: [{
+        fromStatus: null,
+        toStatus: 'PENDING',
+        changedBy: req.user._id,
+        changedAt: new Date(),
+      }],
     });
 
     const populatedGrant = await MicroGrant.findById(microGrant._id)
@@ -222,19 +281,6 @@ router.post('/apply', protect, async (req, res) => {
 // @access  Private (Admin, Auditor, Student Union Executive)
 router.patch('/:id/status', protect, async (req, res) => {
   try {
-    const isPrivileged =
-      req.user.isAdmin === true ||
-      ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(
-        req.user.role
-      );
-
-    if (!isPrivileged) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: Only student union executives or financial review officers can evaluate grants',
-      });
-    }
-
     const { status, amountApproved, reviewNotes } = req.body;
     const cleanStatus = status?.toUpperCase();
 
@@ -242,6 +288,15 @@ router.patch('/:id/status', protect, async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `Invalid status "${status}". Allowed: PENDING, UNDER_REVIEW, APPROVED, REJECTED, DISBURSED`,
+      });
+    }
+
+    const hasAmountApproved = amountApproved !== undefined;
+    const parsedAmountApproved = hasAmountApproved ? Number(amountApproved) : null;
+    if (hasAmountApproved && (!Number.isFinite(parsedAmountApproved) || parsedAmountApproved < 0 || parsedAmountApproved > 1000000)) {
+      return res.status(400).json({
+        success: false,
+        message: 'amountApproved must be a valid amount between 0 and 1,000,000 ETB',
       });
     }
 
@@ -256,45 +311,62 @@ router.patch('/:id/status', protect, async (req, res) => {
       });
     }
 
-    grant.status = cleanStatus;
-    if (reviewNotes !== undefined) grant.reviewNotes = reviewNotes.trim();
-    grant.reviewedBy = req.user._id;
-    grant.reviewedAt = new Date();
+    if (!hasGlobalGrantReviewRole(req.user) && !(await isAssignedClubReviewer(grant, req.user))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: only authorized financial reviewers or the assigned club administrator can evaluate this application',
+      });
+    }
 
-    if (amountApproved !== undefined && !isNaN(parseFloat(amountApproved))) {
-      const parsedAmount = parseFloat(amountApproved);
-      if (parsedAmount < 0 || parsedAmount > 1000000) {
+    if (['APPROVED', 'DISBURSED'].includes(cleanStatus)) {
+      if (cleanStatus === 'APPROVED' &&
+          (!hasAmountApproved || parsedAmountApproved <= 0 || parsedAmountApproved > grant.amountRequested)) {
         return res.status(400).json({
           success: false,
-          message: 'amountApproved must be between 0 and 1,000,000 ETB',
+          message: 'Approval requires an explicit positive amount no greater than the requested amount',
         });
       }
-      grant.amountApproved = parsedAmount;
-    } else if (cleanStatus === 'APPROVED' && grant.amountApproved === 0) {
-      grant.amountApproved = grant.amountRequested;
-    }
-
-    // If DISBURSED: automatically create audit ledger transaction!
-    if (cleanStatus === 'DISBURSED' && !grant.disbursedTransactionId) {
-      const disbursementAmount = grant.amountApproved || grant.amountRequested;
-      const refCode = `REF-GRT-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-
-      const tx = await Transaction.create({
-        title: `Micro-Grant Payout: ${grant.title}`,
-        category: 'GRANT_DISBURSEMENT',
-        amount: disbursementAmount,
-        universityId: grant.universityId?._id || grant.universityId || null,
-        clubId: grant.clubId?._id || grant.clubId || null,
-        referenceNumber: refCode,
-        description: `Official micro-grant disbursement for project approved by ${req.user.name || 'Student Union Committee'}.`,
-        date: new Date(),
-        recordedBy: req.user._id,
-        status: 'CONFIRMED',
+      return res.status(503).json({
+        success: false,
+        message: 'Grant approval and disbursement are disabled until institution approval routing and financial limits are configured',
       });
-
-      grant.disbursedTransactionId = tx._id;
-      grant.disbursedAt = new Date();
     }
+
+    if (hasAmountApproved) {
+      return res.status(400).json({
+        success: false,
+        message: 'Approved amounts can only be recorded through the configured approval workflow',
+      });
+    }
+
+    const allowedTransitions = {
+      PENDING: ['UNDER_REVIEW'],
+      UNDER_REVIEW: ['REJECTED'],
+    };
+    if (!allowedTransitions[grant.status]?.includes(cleanStatus)) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot change a ${grant.status} application to ${cleanStatus}`,
+      });
+    }
+
+    if (reviewNotes !== undefined && typeof reviewNotes !== 'string') {
+      return res.status(400).json({ success: false, message: 'reviewNotes must be text' });
+    }
+    const cleanReviewNotes = typeof reviewNotes === 'string' ? reviewNotes.trim() : grant.reviewNotes;
+    const previousStatus = grant.status;
+    const changedAt = new Date();
+    grant.status = cleanStatus;
+    if (reviewNotes !== undefined) grant.reviewNotes = cleanReviewNotes;
+    grant.reviewedBy = req.user._id;
+    grant.reviewedAt = changedAt;
+    grant.statusHistory.push({
+      fromStatus: previousStatus,
+      toStatus: cleanStatus,
+      changedBy: req.user._id,
+      changedAt,
+      reviewNotes: cleanReviewNotes,
+    });
 
     await grant.save();
 
@@ -346,11 +418,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    const isReviewer = Boolean(
-      req.user &&
-      (req.user.isAdmin === true ||
-        ['admin', 'superadmin', 'audit_finance', 'clubs_coordinator', 'academic_affairs', 'council_president', 'council_secretary', 'system_admin'].includes(req.user.role))
-    );
+    const isReviewer = hasGlobalGrantReviewRole(req.user) || (await isAssignedClubReviewer(grant, req.user));
     const requesterId = String(req.user?._id || req.user?.id || '');
     const applicantId = String(grant.applicantId?._id || grant.applicantId || '');
     const isOwner = Boolean(requesterId && applicantId && requesterId === applicantId);

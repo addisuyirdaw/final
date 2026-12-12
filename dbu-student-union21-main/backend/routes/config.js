@@ -4,6 +4,17 @@ const { protect } = require('../middleware/auth');
 
 const router = express.Router();
 
+const systemConfigAdminOnly = (req, res, next) => {
+  const isSystemConfigAdmin =
+    req.user?.role === 'system_admin' ||
+    (req.user?.role === 'platform_admin' && req.user.platformAdmin === true);
+  if (isSystemConfigAdmin) return next();
+  return res.status(403).json({
+    success: false,
+    message: 'Only a System Administrator can change global configuration'
+  });
+};
+
 // Helper: get-or-create the singleton config document
 const getConfig = async () => {
   let config = await SystemConfig.findOne({ _key: 'global' });
@@ -45,18 +56,9 @@ router.get('/', async (req, res) => {
     });
   } catch (error) {
     console.error('Get config error:', error);
-    // Safe default — never block the UI on a config fetch failure
-    res.json({
-      success: true,
-      electionVisible: true,
-      leadershipVisible: true,
-      clubsVisible: true,
-      servicesVisible: true,
-      complaintsVisible: true,
-      graduationYearRequired: true,
-      activeMemberRequired: true,
-      attendanceRatioRequired: true,
-      portalActivityRequired: true
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load system configuration'
     });
   }
 });
@@ -64,18 +66,8 @@ router.get('/', async (req, res) => {
 // @desc    Toggle election portal visibility
 // @route   POST /api/config/toggle-election
 // @access  Private/Admin
-router.post('/toggle-election', protect, async (req, res) => {
+router.post('/toggle-election', protect, systemConfigAdminOnly, async (req, res) => {
   try {
-    // Only Club Admin (dbu10101040) may change this
-    const hasPermission = req.user.role === 'admin' ||
-                          req.user.role === 'CLUB_ADMIN' ||
-                          req.user.role === 'clubAdmin' ||
-                          req.user.role === 'club_admin';
-
-    if (!hasPermission) {
-      return res.status(403).json({ success: false, message: 'Not authorized to change system configuration' });
-    }
-
     const config = await getConfig();
     config.electionVisible = !config.electionVisible;
     await config.save();
@@ -96,22 +88,12 @@ router.post('/toggle-election', protect, async (req, res) => {
 // @desc    Toggle a specific configuration key
 // @route   POST /api/config/toggle/:key
 // @access  Private/Admin
-router.post('/toggle/:key', protect, async (req, res) => {
+router.post('/toggle/:key', protect, systemConfigAdminOnly, async (req, res) => {
   try {
     const { key } = req.params;
     const allowedKeys = ['electionVisible', 'leadershipVisible', 'clubsVisible', 'servicesVisible', 'complaintsVisible'];
     if (!allowedKeys.includes(key)) {
       return res.status(400).json({ success: false, message: 'Invalid configuration key' });
-    }
-
-    // Only Club Admin (dbu10101040) may change this
-    const hasPermission = req.user.role === 'admin' ||
-                          req.user.role === 'CLUB_ADMIN' ||
-                          req.user.role === 'clubAdmin' ||
-                          req.user.role === 'club_admin';
-
-    if (!hasPermission) {
-      return res.status(403).json({ success: false, message: 'Not authorized to change system configuration' });
     }
 
     const config = await getConfig();
@@ -134,7 +116,7 @@ router.post('/toggle/:key', protect, async (req, res) => {
 // @desc    Toggle a certificate gate rule (Required ↔ Optional)
 // @route   POST /api/config/toggle-cert-rule/:key
 // @access  Private — Club Admin (dbu10101040) only
-router.post('/toggle-cert-rule/:key', protect, async (req, res) => {
+router.post('/toggle-cert-rule/:key', protect, systemConfigAdminOnly, async (req, res) => {
   try {
     const { key } = req.params;
     const allowedKeys = [
@@ -146,17 +128,6 @@ router.post('/toggle-cert-rule/:key', protect, async (req, res) => {
 
     if (!allowedKeys.includes(key)) {
       return res.status(400).json({ success: false, message: 'Invalid certificate rule key' });
-    }
-
-    // Only Club Admin (dbu10101040) or coordinator role may change cert rules
-    const isClubAdmin =
-      req.user.role === 'admin' ||
-      req.user.role === 'clubs_coordinator' ||
-      req.user.role === 'clubAdmin' ||
-      req.user.role === 'club_admin';
-
-    if (!isClubAdmin) {
-      return res.status(403).json({ success: false, message: 'Access denied. Only the Club Admin can modify certificate rules.' });
     }
 
     const config = await getConfig();

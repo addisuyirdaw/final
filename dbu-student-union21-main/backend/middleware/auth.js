@@ -2,6 +2,8 @@
 
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const Institution = require("../models/Institution");
+const { runWithTenantContext } = require("../utils/tenantContext");
 
 // Protect routes - require authentication
 const protect = async (req, res, next) => {
@@ -18,7 +20,7 @@ const protect = async (req, res, next) => {
 			// Verify cryptographic JWT signature
 			const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-			// Get user from token
+			// Resolve the token subject without trusting any tenant value from the request.
 			req.user = await User.findById(decoded.id).select("-password");
 
 			if (!req.user) {
@@ -47,7 +49,39 @@ const protect = async (req, res, next) => {
 				});
 			}
 
-			next();
+			let institution = null;
+			if (req.user.institutionId) {
+				institution = await Institution.findOne({
+					_id: req.user.institutionId,
+					isActive: true,
+				});
+			} else if (req.user.platformAdmin === true && req.user.role === "platform_admin") {
+				institution = null;
+			} else {
+				// Existing DBU accounts remain within DBU until reviewed ownership migration.
+				institution = await Institution.findOne({ code: "DBU", isActive: true });
+				if (institution) req.user.institutionId = institution._id;
+			}
+
+			if (!institution && !(req.user.platformAdmin === true && req.user.role === "platform_admin")) {
+				return res.status(403).json({
+					success: false,
+					message: "Account is not assigned to an active institution",
+				});
+			}
+
+			req.institution = institution;
+			runWithTenantContext(
+				{
+					institutionId: institution?._id || null,
+					platformAdmin: req.user.platformAdmin === true && req.user.role === "platform_admin",
+					legacyFallback:
+						institution?.code === "DBU" &&
+						process.env.TENANT_OWNERSHIP_BACKFILL_COMPLETE !== "true",
+					userId: req.user._id,
+				},
+				next
+			);
 		} catch (error) {
 			console.error("Token verification error:", error);
 			return res.status(401).json({
@@ -137,6 +171,8 @@ const ELEVATED_ADMIN_ROLES = [
 	"clubs_coordinator",
 	"academic_affairs",
 	"system_admin",
+	"platform_admin",
+	"institution_admin",
 ];
 
 const ELEVATED_CLUB_OVERSIGHT_ROLES = [
@@ -144,17 +180,16 @@ const ELEVATED_CLUB_OVERSIGHT_ROLES = [
 	"council_president",
 	"system_admin",
 	"clubs_coordinator",
+	"institution_admin",
 ];
 
-const isSuperAdmin = (user) =>
-	Boolean(
-		user &&
-			user.role !== "campus_admin" &&
-			(user.role === "system_admin" ||
-				user.role === "admin" ||
-				user.isAdmin === true ||
-				user.username === "dbu10101030")
-	);
+const isSuperAdmin = (user) => {
+	if (!user) return false;
+	if (user.platformAdmin === true && user.role === "platform_admin") return true;
+	return user.role !== "campus_admin" &&
+		(user.isAdmin === true ||
+			["admin", "system_admin", "institution_admin", "council_president"].includes(user.role));
+};
 
 const isCampusAdmin = (user) =>
 	Boolean(
@@ -163,19 +198,19 @@ const isCampusAdmin = (user) =>
 			MANAGED_CAMPUSES.includes(normalizeCampus(user.managedCampus))
 	);
 
-const isGlobalClubOversight = (user) =>
-	Boolean(
-		user &&
-			user.role !== "campus_admin" &&
-			(user.isAdmin === true || ELEVATED_CLUB_OVERSIGHT_ROLES.includes(user.role))
-	);
+const isGlobalClubOversight = (user) => {
+	if (!user) return false;
+	if (user.platformAdmin === true && user.role === "platform_admin") return true;
+	return user.role !== "campus_admin" &&
+		(user.isAdmin === true || ELEVATED_CLUB_OVERSIGHT_ROLES.includes(user.role));
+};
 
-const isElevatedAdmin = (user) =>
-	Boolean(
-		user &&
-			user.role !== "campus_admin" &&
-			(user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role))
-	);
+const isElevatedAdmin = (user) => {
+	if (!user) return false;
+	if (user.platformAdmin === true && user.role === "platform_admin") return true;
+	return user.role !== "campus_admin" &&
+		(user.isAdmin === true || ELEVATED_ADMIN_ROLES.includes(user.role));
+};
 
 const checkIsClubAuthorized = (club, user) => {
 	if (!user || !club) return false;
@@ -261,25 +296,20 @@ const clubAdminOnly = (req, res, next) => {
 };
 
 const systemAdminOnly = (req, res, next) => {
-	if (req.user && (req.user.isAdmin || req.user.role === 'admin' || req.user.role === 'system_admin') && req.user.username === 'dbu10101030') {
-		next();
-	} else {
-		res.status(403).json({
-			success: false,
-			message: "Access denied. Only System Administrator with username 10101030 is permitted to perform this action.",
-		});
-	}
+	if (
+		req.user &&
+		(req.user.role === 'system_admin' ||
+			(req.institution?.code === 'DBU' && req.user.username === 'dbu10101030') ||
+			(req.user.platformAdmin === true && req.user.role === 'platform_admin'))
+	) return next();
+	return res.status(403).json({
+		success: false,
+		message: "Access denied. Institution or platform administrator privileges required.",
+	});
 };
 
 const superAdminOnly = (req, res, next) => {
-	if (
-		req.user &&
-		req.user.role !== 'campus_admin' &&
-		(req.user.role === 'system_admin' ||
-			req.user.role === 'admin' ||
-			req.user.isAdmin === true ||
-			req.user.username === 'dbu10101030')
-	) {
+	if (isSuperAdmin(req.user)) {
 		return next();
 	}
 	return res.status(403).json({
@@ -299,8 +329,10 @@ const authorize = (...roles) => {
 			});
 		}
 
-		const isPrivileged = (req.user.role !== "campus_admin" && req.user.isAdmin === true) ||
-			['admin', 'council_president', 'system_admin'].includes(req.user.role);
+		const isPrivileged =
+			(req.user.platformAdmin === true && req.user.role === 'platform_admin') ||
+			(req.user.role !== "campus_admin" && req.user.isAdmin === true) ||
+			['admin', 'council_president', 'system_admin', 'institution_admin'].includes(req.user.role);
 
 		if (!roles.includes(req.user.role) && !isPrivileged) {
 			return res.status(403).json({
@@ -354,7 +386,42 @@ const optionalAuth = async (req, res, next) => {
 	}
 
 	req.user = req.user || null;
-	next();
+	if (!req.user) return next();
+
+	try {
+		const isPlatformAdmin =
+	req.user.platformAdmin === true && req.user.role === "platform_admin";
+		const institution = req.user.institutionId
+	? await Institution.findOne({ _id: req.user.institutionId, isActive: true })
+	: isPlatformAdmin
+		? null
+		: await Institution.findOne({ code: "DBU", isActive: true });
+
+		if (!institution && !isPlatformAdmin) {
+	req.user = null;
+	return next();
+		}
+
+		if (institution && !req.user.institutionId) req.user.institutionId = institution._id;
+		req.institution = institution;
+		return runWithTenantContext(
+	{
+		institutionId: institution?._id || null,
+		platformAdmin: isPlatformAdmin,
+		legacyFallback:
+			institution?.code === "DBU" &&
+			process.env.TENANT_OWNERSHIP_BACKFILL_COMPLETE !== "true",
+		userId: req.user._id,
+	},
+	next
+		);
+	} catch (error) {
+		console.error("Optional auth tenant resolution error:", error);
+		return res.status(503).json({
+	success: false,
+	message: "Unable to verify the account institution",
+		});
+	}
 };
 
 // Club Leader access (for specific club or scoped campus_admin)

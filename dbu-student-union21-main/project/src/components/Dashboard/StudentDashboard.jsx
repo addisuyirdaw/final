@@ -28,6 +28,11 @@ import { ClubCard } from "../Clubs/ClubCard";
 export function StudentDashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const normalizedRole = String(user?.role || "").toLowerCase().replace(/[\s-]+/g, "_");
+  const userIdentifier = String(user?.studentId || user?.username || "").toLowerCase().trim();
+  const isClubAdminOnly =
+    ["club_admin", "clubadmin", "club_administrator"].includes(normalizedRole) ||
+    userIdentifier === "dbu10101040";
 
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -172,7 +177,9 @@ export function StudentDashboard() {
             {getTimeGreeting()}, {firstName}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Track your club memberships, discover student communities at DBU, and stay updated on campus activities.
+            {isClubAdminOnly
+              ? "Manage your assigned club, discover student communities, and stay updated on campus activities."
+              : "Track your club memberships, discover student communities at DBU, and stay updated on campus activities."}
           </p>
         </div>
 
@@ -217,11 +224,12 @@ export function StudentDashboard() {
 
       {/* Section B: Personal Activity Summary (3 Compact Clickable Indicators) */}
       <section aria-label="Personal activity summary">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Link
-            to="/my-clubs"
-            className="group bg-white border border-slate-200 rounded-xl p-5 hover:border-sky-300 hover:shadow-xs transition-all flex items-center justify-between"
-          >
+        <div className={`grid grid-cols-1 ${isClubAdminOnly ? "sm:grid-cols-1" : "sm:grid-cols-3"} gap-4`}>
+          {!isClubAdminOnly && (
+            <Link
+              to="/my-clubs"
+              className="group bg-white border border-slate-200 rounded-xl p-5 hover:border-sky-300 hover:shadow-xs transition-all flex items-center justify-between"
+            >
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 My Clubs
@@ -240,12 +248,14 @@ export function StudentDashboard() {
             <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center shrink-0 group-hover:bg-sky-600 group-hover:text-white transition-colors">
               <Layers className="w-5 h-5" />
             </div>
-          </Link>
+            </Link>
+          )}
 
-          <Link
-            to="/my-clubs?tab=pending"
-            className="group bg-white border border-slate-200 rounded-xl p-5 hover:border-amber-300 hover:shadow-xs transition-all flex items-center justify-between"
-          >
+          {!isClubAdminOnly && (
+            <Link
+              to="/my-clubs?tab=pending"
+              className="group bg-white border border-slate-200 rounded-xl p-5 hover:border-amber-300 hover:shadow-xs transition-all flex items-center justify-between"
+            >
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Pending Applications
@@ -264,7 +274,8 @@ export function StudentDashboard() {
             <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 border border-amber-100 flex items-center justify-center shrink-0 group-hover:bg-amber-600 group-hover:text-white transition-colors">
               <Clock className="w-5 h-5" />
             </div>
-          </Link>
+            </Link>
+          )}
 
           <Link
             to="/events"
@@ -295,7 +306,7 @@ export function StudentDashboard() {
       </section>
 
       {/* Section C: My Clubs Preview */}
-      <section className="space-y-4">
+      {!isClubAdminOnly && <section className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">My Clubs</h2>
@@ -412,7 +423,7 @@ export function StudentDashboard() {
             })}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Section D: Discover Communities */}
       <section className="space-y-4">

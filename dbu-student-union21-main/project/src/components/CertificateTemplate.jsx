@@ -9,10 +9,9 @@ import { getPublicVerificationUrl } from "../utils/verification";
  * Supports dynamic injection of recipient name, club, role, dates, signatures, and seals.
  * Fully optimized for screen viewing and A4 Landscape printing.
  */
-export function CertificateTemplate({ data = {}, onDispose }) {
+export function CertificateTemplate({ data = {}, onDispose, onIssue, issueBusy = false }) {
   const [leftSigError, setLeftSigError] = useState(false);
   const [rightSigError, setRightSigError] = useState(false);
-  const [sealError, setSealError] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
   // Load official Google Fonts dynamically to guarantee authentic typography
@@ -38,162 +37,119 @@ export function CertificateTemplate({ data = {}, onDispose }) {
   }
   const hasRegisteredCertificate = Boolean(certificateNumber && verifyCode && verifyUrl);
 
-  // Debug logs requested for QR tracing
-  // Name transliteration dictionary & fallback helper to ensure Amharic side ALWAYS displays Amharic Fidel
-  const nameDictionary = {
-    kefyalew: 'ከፍያለው',
-    birhan: 'ብርሃን',
-    berhan: 'ብርሃን',
-    tsion: 'ጽዮን',
-    abayneh: 'አባይነህ',
-    kirkos: 'ኪርኮስ',
-    ashebir: 'አሸብር',
-    giziew: 'ጊዘው',
-    gizew: 'ጊዘው',
-    fetene: 'ፈጠነ',
-    getabalew: 'ገታባለው',
-    amtataw: 'አምጣጣው',
-    addisu: 'አዲሱ',
-    yirdaw: 'ይርዳው',
-    abebe: 'አበበ',
-    bikila: 'ቢቂላ',
-    kebede: 'ከበደ',
-    tadesse: 'ታደሰ',
-    tadese: 'ታደሰ',
-    mulugeta: 'ሙሉጌታ',
-    alemu: 'አለሙ',
-    tesfaye: 'ተስፋዬ',
-    haile: 'ኃይሌ',
-    getachew: 'ጌታቸው',
-    solomon: 'ሰለሞን',
-    dawit: 'ዳዊት',
-    dawi: 'ዳዊት',
-    yared: 'ያሬድ',
-    elias: 'ኤልያስ',
-    daniel: 'ዳንኤል',
-    samuel: 'ሳሙኤል',
-    mikiyas: 'ሚክያስ',
-    miki: 'ሚክያስ',
-    tewodros: 'ቴዎድሮስ',
-    yohannes: 'ዮሐንስ',
-    nigusu: 'ንግሡ',
-    niguse: 'ንግሡ',
-    binyam: 'ቢንያም',
-    henok: 'ሄኖክ',
-    bethlehem: 'ቤተልሔም',
-    betelhem: 'ቤተልሔም',
-    selam: 'ሰላም',
-    mahlet: 'ማህሌት',
-    hiwot: 'ሕይወት',
-    helen: 'ሔለን',
-    marta: 'ማርታ',
-    rahel: 'ራሔል',
-    tigist: 'ትዕግስት',
-    eden: 'ኤደን',
-    kaleb: 'ካሌብ',
-    kirubel: 'ኪሩቤል',
-    surafel: 'ሱራፌል',
-    nahom: 'ናሆም',
-    nathnael: 'ናትናኤል',
-    natnael: 'ናትናኤል',
-    ermias: 'ኤርሚያስ',
-    worku: 'ወርቁ',
-    bekele: 'በቀለ',
-    assefa: 'አሰፋ',
-    desta: 'ደስታ',
-    girma: 'ግርማ',
-    lema: 'ለማ',
-    lemma: 'ለማ',
-    mekonnen: 'መኮንን',
-    mekonen: 'መኮንን',
-    mengistu: 'መንግስቱ',
-    tekle: 'ተክሌ',
-    zewdu: 'ዘውዱ',
-    workneh: 'ወርቅነህ',
-    tsegaye: 'ፀጋዬ',
-    ayalew: 'አያሌው',
-    belay: 'በላይ',
-    demissie: 'ደሚሴ',
-    fikru: 'ፍቅሩ',
-    gebre: 'ገብሬ',
-    kassahun: 'ካሳሁን',
-    melaku: 'መላኩ',
-    negash: 'ነጋሽ',
-    shiferaw: 'ሽፈራው',
-    tilahun: 'ቲላሁን',
-    yonas: 'ዮናስ',
-    zeleke: 'ዘለቀ'
-  };
-
-  const toAmharicName = (nameStr) => {
-    return nameStr;
-  };
-
-  const recipientEn = data.recipient_name_en || "Kefyalew Birhan";
-  let recipientAm = data.recipient_name_am;
-  if (!recipientAm) {
-    recipientAm = recipientEn;
-  }
-
-  // Merge default values mapping to the requested schema
   const certData = {
-    certificate_id: certificateNumber || "PREVIEW — NOT REGISTERED",
-    verification_code: verifyCode || "NOT ISSUED",
+    certificate_id: certificateNumber,
+    verification_code: verifyCode,
     verification_url: verifyUrl,
-    recipient_name_en: recipientEn,
-    recipient_name_am: recipientAm,
-    club_name_en: data.club_name_en || "Charity Club",
-    club_name_am: data.club_name_am || "በጎ አድራጎት ክለብ",
-    student_role_en: data.student_role_en || "Club Representative",
-    student_role_am: data.student_role_am || "የክለብ ተወካይ",
-    start_date_gc: data.start_date_gc || "27/04/2026",
-    end_date_gc: data.end_date_gc || "27/06/2026",
-    start_date_ec: data.start_date_ec || "19/08/2018",
-    end_date_ec: data.end_date_ec || "20/10/2018",
-    university_logo_url: data.university_logo_url || "https://api.dbu.edu/assets/logo.png",
+    recipient_name_en: data.recipient_name_en || "",
+    recipient_name_am: data.recipient_name_am || "",
+    club_name_en: data.club_name_en || "",
+    club_name_am: data.club_name_am || "",
+    student_role_en: data.student_role_en || "",
+    student_role_am: data.student_role_am || "",
+    start_date_gc: data.start_date_gc || "",
+    end_date_gc: data.end_date_gc || "",
+    start_date_ec: data.start_date_ec || "",
+    end_date_ec: data.end_date_ec || "",
     roles: {
       left_slot: {
-        title_en: data.roles?.left_slot?.title_en || "Student Union President",
-        title_am: data.roles?.left_slot?.title_am || "የተማሪዎች ሕብረት ፕሬዝዳንት",
-        current_name_en: data.roles?.left_slot?.current_name_en || "Kirkos Ashebir",
-        current_name_am: data.roles?.left_slot?.current_name_am || "ኪርኮስ አሸብር",
-        signature_url: data.roles?.left_slot?.signature_url || "https://api.dbu.edu/assets/signatures/union_pres.png"
+        title_en: data.roles?.left_slot?.title_en || "",
+        title_am: data.roles?.left_slot?.title_am || "",
+        current_name_en: data.roles?.left_slot?.current_name_en || "",
+        current_name_am: data.roles?.left_slot?.current_name_am || "",
+        signature_url: data.roles?.left_slot?.signature_url || ""
       },
       right_slot: {
-        title_en: data.roles?.right_slot?.title_en || "Student Service Dean",
-        title_am: data.roles?.right_slot?.title_am || "የተማሪዎች አገልግሎት ዲን",
-        current_name_en: data.roles?.right_slot?.current_name_en || "Giziew Fetene",
-        current_name_am: data.roles?.right_slot?.current_name_am || "ጊዘው ፈጠነ",
-        signature_url: data.roles?.right_slot?.signature_url || "https://api.dbu.edu/assets/signatures/student_dean.png"
-      },
-      official_seal_url: data.roles?.official_seal_url || "https://api.yourdomain.com/storage/assets/official_purple_stamp.png"
+        title_en: data.roles?.right_slot?.title_en || "",
+        title_am: data.roles?.right_slot?.title_am || "",
+        current_name_en: data.roles?.right_slot?.current_name_en || "",
+        current_name_am: data.roles?.right_slot?.current_name_am || "",
+        signature_url: data.roles?.right_slot?.signature_url || ""
+      }
     }
   };
 
-  const issueDate = data.issue_date ? new Date(data.issue_date) : new Date();
+  const missingFields = [
+    ["English student name", certData.recipient_name_en],
+    ["Amharic student name", certData.recipient_name_am],
+    ["English club name", certData.club_name_en],
+    ["Amharic club name", certData.club_name_am],
+    ["English certificate role", certData.student_role_en],
+    ["Amharic certificate role", certData.student_role_am],
+    ["Gregorian service dates", certData.start_date_gc && certData.end_date_gc],
+    ["Ethiopian service dates", certData.start_date_ec && certData.end_date_ec],
+    ["Student Union President name and title in both languages", certData.roles.left_slot.current_name_en && certData.roles.left_slot.current_name_am && certData.roles.left_slot.title_en && certData.roles.left_slot.title_am],
+    ["Student Union President authorized signature", certData.roles.left_slot.signature_url],
+    ["Student Services Dean name and title in both languages", certData.roles.right_slot.current_name_en && certData.roles.right_slot.current_name_am && certData.roles.right_slot.title_en && certData.roles.right_slot.title_am],
+    ["Student Services Dean authorized signature", certData.roles.right_slot.signature_url],
+  ].filter(([, value]) => !value).map(([label]) => label);
+
+  const issueDate = data.issue_date ? new Date(data.issue_date) : null;
   const dateString = `${issueDate.getDate()}/${String(issueDate.getMonth() + 1).padStart(2, "0")}/${issueDate.getFullYear()} G.C`;
 
   // Helper functions to clean honorific prefixes like "Ato" or "አቶ"
   const cleanNameEn = (name) => {
-    if (!name) return "";
-    return name.replace(/^(Ato|Ato\.)\s+/i, "");
+    return name || "";
   };
 
   const cleanNameAm = (name) => {
-    if (!name) return "";
-    return name.replace(/^አቶ\s+/i, "");
+    return name || "";
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    const images = Array.from(document.querySelectorAll(".print-certificate-container img"));
+    await Promise.all(images.map((image) => (
+      image.complete
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            image.addEventListener("load", resolve, { once: true });
+            image.addEventListener("error", resolve, { once: true });
+          })
+    )));
+    if (leftSigError || rightSigError) return;
     window.print();
   };
 
+  if (missingFields.length) {
+    return (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-4 text-slate-900">
+        <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" role="alert">
+          <h2 className="text-lg font-bold">Certificate cannot be previewed</h2>
+          <p className="mt-2 text-sm text-slate-600">The official bilingual details below must be configured; no names or signatures are substituted.</p>
+          <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-rose-800">
+            {missingFields.map((field) => <li key={field}>{field}</li>)}
+          </ul>
+          {onDispose && <button type="button" onClick={onDispose} className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Close</button>}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="print-certificate-container min-h-screen bg-slate-900 text-gray-100 flex flex-col items-center justify-center p-4 sm:p-8 print:p-0 print:bg-white print:text-black">
+    <div className="print-certificate-container min-h-screen bg-slate-900 text-gray-100 flex flex-col items-center justify-start p-4 sm:p-8 print:p-0 print:bg-white print:text-black">
       
       {/* Dynamic Print CSS block inserted into the page to control print margins, hide UI, and force background colors */}
       <style dangerouslySetInnerHTML={{ __html: `
         @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          .print-certificate-container,
+          .print-certificate-container * {
+            visibility: visible !important;
+          }
+          .print-certificate-container {
+            position: absolute !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            overflow: visible !important;
+          }
+          .certificate-preview-scroll {
+            width: 100% !important;
+            max-width: none !important;
+            overflow: visible !important;
+          }
           body {
             background-color: white !important;
             color: black !important;
@@ -207,6 +163,9 @@ export function CertificateTemplate({ data = {}, onDispose }) {
             box-shadow: none !important;
             border: none !important;
             background: white !important;
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: none !important;
           }
           @page {
             size: A4 landscape;
@@ -229,8 +188,19 @@ export function CertificateTemplate({ data = {}, onDispose }) {
           </div>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
+          {data.isPreview && onIssue && (
+            <button
+              type="button"
+              onClick={onIssue}
+              disabled={issueBusy}
+              className="flex-1 sm:flex-none rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {issueBusy ? "Issuing…" : "Issue Certificate"}
+            </button>
+          )}
           <button
             onClick={handlePrint}
+            disabled={leftSigError || rightSigError}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-[0.98] transition-all text-slate-950 font-bold rounded-lg shadow-lg hover:shadow-amber-500/15 text-sm"
           >
             <Printer className="w-4 h-4" />
@@ -248,8 +218,9 @@ export function CertificateTemplate({ data = {}, onDispose }) {
         </div>
       </div>
 
+      <div className="certificate-preview-scroll w-full max-w-[1080px] overflow-x-auto">
       {/* Certificate Outer Shell */}
-      <div className="print-card-shadow w-full max-w-[1080px] aspect-[1.414/1] bg-slate-950 p-[14px] rounded-xl border border-slate-800 shadow-2xl relative overflow-hidden transition-all duration-300 print:rounded-none print:border-none print:shadow-none print:p-0">
+      <div className="print-card-shadow w-full min-w-[1024px] max-w-[1080px] aspect-[1.414/1] bg-slate-950 p-[14px] rounded-xl border border-slate-800 shadow-2xl relative overflow-hidden transition-all duration-300 print:rounded-none print:border-none print:shadow-none print:p-0">
         
         {/* Certificate Border Pattern - Double Golden & Navy Blue Trim */}
         <div 
@@ -360,7 +331,7 @@ export function CertificateTemplate({ data = {}, onDispose }) {
               <div className="w-[32%] relative h-full flex flex-col justify-end">
                 {/* Signature Ink: Absolutely anchored at the bottom-12 position inside this column */}
                 <div className="absolute bottom-12 left-0 right-0 h-14 flex items-center justify-center pointer-events-none select-none z-20">
-                  {!leftSigError && certData.roles?.left_slot?.signature_url ? (
+                  {!leftSigError ? (
                     <img
                       src={certData.roles.left_slot.signature_url}
                       alt="SU President Signature"
@@ -368,22 +339,24 @@ export function CertificateTemplate({ data = {}, onDispose }) {
                       onError={() => setLeftSigError(true)}
                     />
                   ) : (
-                    <span
-                      className="text-[26px] leading-none text-[#1a2d5a] opacity-80"
-                      style={{ fontFamily: "'Great Vibes', cursive" }}
-                    >
-                      {cleanNameEn(certData.roles.left_slot.current_name_en)}
-                    </span>
+                    <span className="text-xs font-semibold text-rose-700">Authorized signature unavailable</span>
                   )}
                 </div>
                 {/* Baseline divider and text labels */}
                 <div className="w-full border-t border-dotted border-gray-400 pt-1 text-center bg-[#fffef9]/90">
+                  <span className="block font-bold text-[10px] text-slate-800" style={{ fontFamily: "'EB Garamond', serif" }}>
+                    {cleanNameEn(certData.roles.left_slot.current_name_en)}
+                  </span>
+                  <span className="block text-[9px] text-gray-500 leading-tight" style={{ fontFamily: "'EB Garamond', serif" }}>
+                    {certData.roles.left_slot.title_en}
+                  </span>
                   <span className="block font-bold text-xs text-slate-800" style={{ fontFamily: "'Nyala', 'Abyssinica SIL', sans-serif" }}>
                     {cleanNameAm(certData.roles.left_slot.current_name_am)}
                   </span>
-                  <span className="block font-semibold text-[10px] text-gray-500 leading-tight" style={{ fontFamily: "'Nyala', 'Abyssinica SIL', sans-serif" }}>
+                  <span className="block font-semibold text-[9px] text-gray-500 leading-tight" style={{ fontFamily: "'Nyala', 'Abyssinica SIL', sans-serif" }}>
                     {certData.roles.left_slot.title_am}
                   </span>
+                </div>
                 </div>
               </div>
 
@@ -394,7 +367,7 @@ export function CertificateTemplate({ data = {}, onDispose }) {
               <div className="w-[32%] relative h-full flex flex-col justify-end">
                 {/* Signature Ink: Absolutely anchored bottom-12 inside this column */}
                 <div className="absolute bottom-12 left-0 right-0 h-14 flex items-center justify-center pointer-events-none select-none z-20">
-                  {!rightSigError && certData.roles?.right_slot?.signature_url ? (
+                  {!rightSigError ? (
                     <img
                       src={certData.roles.right_slot.signature_url}
                       alt="Student Service Dean Signature"
@@ -402,12 +375,7 @@ export function CertificateTemplate({ data = {}, onDispose }) {
                       onError={() => setRightSigError(true)}
                     />
                   ) : (
-                    <span
-                      className="text-[26px] leading-none text-[#1a2d5a] opacity-80"
-                      style={{ fontFamily: "'Great Vibes', cursive" }}
-                    >
-                      {cleanNameEn(certData.roles.right_slot.current_name_en)}
-                    </span>
+                    <span className="text-xs font-semibold text-rose-700">Authorized signature unavailable</span>
                   )}
                 </div>
                 {/* Baseline divider and text labels */}
@@ -418,33 +386,34 @@ export function CertificateTemplate({ data = {}, onDispose }) {
                   <span className="block text-[10px] text-gray-500 leading-tight" style={{ fontFamily: "'EB Garamond', serif" }}>
                     {certData.roles.right_slot.title_en}
                   </span>
+                  <span className="mt-0.5 block font-bold text-[10px] text-slate-800" style={{ fontFamily: "'Nyala', 'Abyssinica SIL', sans-serif" }}>
+                    {cleanNameAm(certData.roles.right_slot.current_name_am)}
+                  </span>
+                  <span className="block text-[9px] text-gray-500 leading-tight" style={{ fontFamily: "'Nyala', 'Abyssinica SIL', sans-serif" }}>
+                    {certData.roles.right_slot.title_am}
+                  </span>
                 </div>
               </div>
 
               {/* Central Seal: Absolutely positioned overlapping the left corner of the Dean's zone */}
               <div className="absolute right-[26%] bottom-[42px] w-[88px] h-[88px] pointer-events-none select-none z-30">
-                {!sealError && certData.roles?.official_seal_url ? (
+                {data.official_seal_url && (
                   <img
-                    src={certData.roles.official_seal_url}
+                    src={data.official_seal_url}
                     alt="Official University Stamp"
                     className="w-full h-full object-contain mix-blend-multiply opacity-80 rotate-[12deg]"
-                    onError={() => setSealError(true)}
+                    onError={(event) => { event.currentTarget.hidden = true; }}
                   />
-                ) : (
-                  <div className="w-[82px] h-[82px] rounded-full border-2 border-dashed border-[#1a3a6b]/70 relative flex items-center justify-center rotate-[10deg] opacity-80 bg-[#fffef9]/40 backdrop-blur-[0.5px]">
-                    <div className="absolute inset-1 rounded-full border border-solid border-[#1a3a6b]/50" />
-                    <div className="text-center font-bold text-[7px] text-[#1a3a6b]">
-                      <div className="tracking-[0.12em] font-sans">OFFICIAL</div>
-                      <div className="text-[11px] font-serif text-[#c9952a]">✦ DBU ✦</div>
-                      <div className="text-[5.5px] tracking-[0.05em] uppercase font-sans">SEAL STAMP</div>
-                    </div>
-                  </div>
                 )}
               </div>
 
               {/* Bottom Right QR Code Positioned in standard official corner */}
               <div className="absolute bottom-[30px] right-[10px] z-30 flex flex-col items-center p-1.5 bg-white border border-gray-300 rounded shadow-sm">
-                {certData.verification_url && certData.verification_code ? (
+                {data.isPreview ? (
+                  <span className="flex h-20 w-20 flex-col items-center justify-center bg-slate-50 text-center text-[8px] font-semibold text-slate-500">
+                    QR added<br />after issuance
+                  </span>
+                ) : certData.verification_url && certData.verification_code ? (
                   <>
                     <QRCode value={certData.verification_url} size={80} level="H" />
                     <span className="text-[5.5px] font-sans font-bold text-gray-600 mt-0.5 tracking-tighter">SCAN TO VERIFY</span>

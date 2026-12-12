@@ -5,6 +5,8 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
 const Club = require("../models/Club");
+const Institution = require("../models/Institution");
+const OrganizationUnit = require("../models/OrganizationUnit");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
@@ -53,21 +55,113 @@ const generateToken = (id) => {
 // @access  Public
 router.post("/register", validateUserRegistration, async (req, res) => {
 	try {
-		let { name, username, password, department, year, phoneNumber, email } =
+		let {
+			name,
+			username,
+			password,
+			department,
+			year,
+			phoneNumber,
+			email,
+			institutionCode,
+			organizationUnitId,
+			registrationData = {},
+		} =
 			req.body;
 
-		if (username) {
-			username = username.toLowerCase();
+		username = username.trim().toLowerCase();
+		const code = (institutionCode || "DBU").trim().toUpperCase();
+		const institution = await Institution.findOne({ code, isActive: true });
+		if (!institution) {
+			return res.status(400).json({
+				success: false,
+				message: "Select an active institution",
+			});
+		}
+
+		const policy = institution.studentIdPolicy || {};
+		const studentId = username;
+		let studentIdIsValid = true;
+		if (policy.minLength && studentId.length < policy.minLength) studentIdIsValid = false;
+		if (policy.maxLength && studentId.length > policy.maxLength) studentIdIsValid = false;
+		if (policy.format === "digits") studentIdIsValid = /^\d+$/.test(studentId);
+		if (policy.format === "alphanumeric") studentIdIsValid = /^[a-z0-9]+$/i.test(studentId);
+		if (policy.format === "regex") {
+			try {
+				const pattern = new RegExp(policy.pattern, policy.caseSensitive ? "" : "i");
+				studentIdIsValid = studentIdIsValid && pattern.test(studentId);
+			} catch (error) {
+				console.error("Invalid configured student ID policy:", error);
+				return res.status(503).json({
+					success: false,
+					message: "Institution registration policy is not configured correctly",
+				});
+			}
+		}
+		if (!studentIdIsValid) {
+			return res.status(400).json({
+				success: false,
+				message: "Student ID does not match the selected institution's requirements",
+			});
+		}
+
+		const configuredUnitField = (institution.registrationFields || []).find(
+			(field) => field.type === "organization_unit"
+		);
+		const requestedOrganizationUnitId =
+			organizationUnitId ||
+			(configuredUnitField && registrationData[configuredUnitField.key]);
+		let verifiedOrganizationUnit = null;
+		if (requestedOrganizationUnitId) {
+			verifiedOrganizationUnit = await OrganizationUnit.findOne({
+				_id: requestedOrganizationUnitId,
+				institutionId: institution._id,
+				isActive: true,
+			});
+			if (!verifiedOrganizationUnit) {
+				return res.status(400).json({
+					success: false,
+					message: "Selected academic unit does not belong to this institution",
+				});
+			}
+			if (configuredUnitField && configuredUnitField.required && !verifiedOrganizationUnit) {
+				return res.status(400).json({
+					success: false,
+					message: `${configuredUnitField.label} is required`,
+				});
+			}
+			department = verifiedOrganizationUnit.name;
+		}
+
+		if (!registrationData || typeof registrationData !== "object" || Array.isArray(registrationData)) {
+			return res.status(400).json({ success: false, message: "Registration details must be an object" });
+		}
+		for (const field of institution.registrationFields || []) {
+			if (field.required && !registrationData[field.key]) {
+				return res.status(400).json({
+					success: false,
+					message: `${field.label} is required`,
+				});
+			}
 		}
 
 		console.log('Registration attempt:', { username, email });
 
-		// Check if user exists
+		const legacyDbuScope =
+			institution.code === "DBU" &&
+			process.env.TENANT_OWNERSHIP_BACKFILL_COMPLETE !== "true";
+		const institutionScope = legacyDbuScope
+			? { $or: [{ institutionId: institution._id }, { institutionId: { $in: [null] } }] }
+			: { institutionId: institution._id };
 		const userExists = await User.findOne({
-			$or: [{ username: username }, ...(email ? [{ email: email }] : [])],
+			$and: [
+				institutionScope,
+				{ username },
+			],
 		});
+		const emailExists = email ? await User.findOne({ email: email.toLowerCase() }) : null;
 
-		if (userExists) {
+		if (userExists || emailExists) {
 			return res.status(400).json({
 				success: false,
 				message: "User already exists with this username or email",
@@ -84,6 +178,9 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 			phoneNumber,
 			email: email || undefined,
 			studentId: username,
+			institutionId: institution._id,
+			organizationUnitId: verifiedOrganizationUnit?._id || undefined,
+			registrationData,
 		});
 
 		// Generate token
@@ -91,10 +188,14 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 
 		// Link any prior public club membership applications submitted by studentId or email
 		try {
+			const memberIdentityQuery = [
+				{ "members.studentId": new RegExp(`^${user.username}$`, "i") },
+			];
+			if (user.email) memberIdentityQuery.push({ "members.email": user.email.toLowerCase() });
 			const clubsWithMember = await Club.find({
-				$or: [
-					{ "members.studentId": new RegExp(`^${user.username}$`, "i") },
-					{ "members.email": user.email.toLowerCase() }
+				$and: [
+					institutionScope,
+					{ $or: memberIdentityQuery }
 				]
 			});
 
@@ -102,7 +203,7 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 				let changed = false;
 				for (const m of c.members) {
 					const matchId = m.studentId && m.studentId.toLowerCase() === user.username.toLowerCase();
-					const matchMail = m.email && m.email.toLowerCase() === user.email.toLowerCase();
+					const matchMail = user.email && m.email && m.email.toLowerCase() === user.email.toLowerCase();
 					if ((matchId || matchMail) && !m.user) {
 						m.user = user._id;
 						changed = true;
@@ -127,6 +228,8 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 			token,
 			user: {
 				id: user._id,
+				institutionId: institution._id,
+				institutionCode: institution.code,
 				name: user.name,
 				nameAm: user.nameAm,
 				username: user.username,
@@ -164,15 +267,26 @@ router.post("/register", validateUserRegistration, async (req, res) => {
 // @access  Public
 router.post("/login", validateUserLogin, async (req, res) => {
 	try {
-		let { username, password } = req.body;
-		if (username) {
-			username = username.toLowerCase();
+		let { username, password, institutionCode } = req.body;
+		username = username.trim().toLowerCase();
+		const code = (institutionCode || "DBU").trim().toUpperCase();
+		const institution = await Institution.findOne({ code, isActive: true });
+		if (!institution) {
+			return res.status(401).json({ success: false, message: "Invalid credentials" });
 		}
+		const legacyDbuScope =
+			institution.code === "DBU" &&
+			process.env.TENANT_OWNERSHIP_BACKFILL_COMPLETE !== "true";
+		const institutionScope = legacyDbuScope
+			? { $or: [{ institutionId: institution._id }, { institutionId: { $in: [null] } }] }
+			: { institutionId: institution._id };
 
 		console.log('Login attempt:', username);
 
 		// Check for user and include password
-		const user = await User.findOne({ username }).select("+password");
+		const user = await User.findOne({
+			$and: [institutionScope, { username }],
+		}).select("+password");
 		if (!user) {
 			console.log('User not found:', username);
 			return res.status(401).json({
@@ -260,6 +374,8 @@ router.post("/login", validateUserLogin, async (req, res) => {
 			token,
 			user: {
 				id: user._id,
+				institutionId: institution._id,
+				institutionCode: institution.code,
 				name: user.name,
 				nameAm: user.nameAm,
 				username: user.username,

@@ -200,6 +200,18 @@ class ApiService {
     });
   }
 
+  async getPublicInstitutions() {
+    return this.request('/institutions/public', { method: 'GET' });
+  }
+
+  async getPublicOrganizationUnits(institutionCode, type) {
+    const query = type ? `?type=${encodeURIComponent(type)}` : '';
+    return this.request(
+      `/institutions/public/${encodeURIComponent(institutionCode)}/organization-units${query}`,
+      { method: 'GET' }
+    );
+  }
+
   async adminLogin(credentials) {
     return this.request('/auth/admin-login', {
       method: 'POST',
@@ -1200,6 +1212,13 @@ class ApiService {
    */
   async issueCertificate(payload) {
     return this.request('/certificates/issue', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async previewCertificate(payload) {
+    return this.request('/certificates/preview', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

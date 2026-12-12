@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 const contactSchema = new mongoose.Schema({
   name: {
@@ -78,5 +79,8 @@ contactSchema.index({ email: 1 });
 contactSchema.index({ category: 1 });
 contactSchema.index({ status: 1 });
 contactSchema.index({ createdAt: -1 });
+
+contactSchema.plugin(tenantOwnedPlugin);
+contactSchema.index({ institutionId: 1, status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Contact', contactSchema);

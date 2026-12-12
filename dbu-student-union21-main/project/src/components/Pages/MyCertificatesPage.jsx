@@ -22,18 +22,8 @@ const formatDate = (date) => {
   return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString();
 };
 
-const formatCalendarDate = (date, calendar) => {
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return new Intl.DateTimeFormat(`en-GB-u-ca-${calendar}`, {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(parsed);
-};
-
 export function MyCertificatesPage() {
-  const { user, updateUserSession } = useAuth();
+  const { user } = useAuth();
   const studentId = user?._id || user?.id;
   const [memberships, setMemberships] = useState([]);
   const [certificates, setCertificates] = useState([]);
@@ -42,12 +32,7 @@ export function MyCertificatesPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [pageError, setPageError] = useState("");
   const [issuingClubId, setIssuingClubId] = useState("");
-  const [namePromptClub, setNamePromptClub] = useState(null);
-  const [nameAm, setNameAm] = useState("");
-  const [savingName, setSavingName] = useState(false);
   const [activeCertificate, setActiveCertificate] = useState(null);
-  const [certificateSigners, setCertificateSigners] = useState(null);
-  const [signerError, setSignerError] = useState("");
   const issuanceInProgress = useRef(false);
 
   const approvedMemberships = useMemo(
@@ -105,27 +90,6 @@ export function MyCertificatesPage() {
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      apiService.getStudentUnionOfficers(),
-      apiService.getStudentServiceDean(),
-    ]).then(([officers, dean]) => {
-      const president = officers.find((officer) => officer.priority === 1) ||
-        officers.find((officer) => officer.title?.toLowerCase().includes("president")) ||
-        officers[0];
-      if (!president?.name || !dean?.name) {
-        throw new Error("Current certificate signatories are not configured.");
-      }
-      if (active) setCertificateSigners({ president, dean });
-    }).catch((error) => {
-      if (active) setSignerError(error.message || "Certificate signatories could not be loaded.");
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const getCertificateForClub = (clubId) =>
     certificates.find(
       (certificate) =>
@@ -134,157 +98,66 @@ export function MyCertificatesPage() {
         certificate.status === "VALID"
     );
 
-  const openCertificate = (certificate, club = {}, recipientNameAm = user?.nameAm) => {
+  const openCertificate = (certificate) => {
     if (!certificate?.certificateNumber || !certificate?.verificationCode) {
       toast.error("This certificate is missing official registry details and cannot be printed.");
       return;
     }
-    if (!certificateSigners) {
-      toast.error(signerError || "Official certificate signatories are not available.");
+    if (!certificate.presentation) {
+      toast.error("This certificate does not include its verified bilingual signatory snapshot and cannot be printed safely.");
       return;
     }
-
-    const issuedAt = certificate.issueDate || certificate.createdAt;
-    setActiveCertificate({
-      certificate_id: certificate.certificateNumber,
-      certificateNumber: certificate.certificateNumber,
-      issue_date: issuedAt,
-      verification_code: certificate.verificationCode,
-      verification_url: getPublicVerificationUrl(certificate.certificateNumber),
-      recipient_name_en: certificate.studentName || user?.name || "",
-      recipient_name_am: recipientNameAm || certificate.studentName || "",
-      club_name_en: certificate.clubName || club.name || "",
-      club_name_am: certificate.clubNameAm || club.nameAm || club.name || "",
-      student_role_en: certificate.role,
-      student_role_am: certificate.roleAm || "ንቁ አባል",
-      start_date_gc: certificate.startDateGC || formatDate(certificate.joinedAt),
-      end_date_gc: certificate.endDateGC || formatDate(issuedAt),
-      start_date_ec: certificate.startDateEC || formatCalendarDate(certificate.joinedAt, "ethiopic"),
-      end_date_ec: certificate.endDateEC || formatCalendarDate(issuedAt, "ethiopic"),
-      university_logo_url: "https://api.dbu.edu/assets/logo.png",
-      roles: {
-        left_slot: {
-          title_en: certificateSigners.president.title || "Student Union President",
-          title_am: "የተማሪዎች ሕብረት ፕሬዝዳንት",
-          current_name_en: certificateSigners.president.name,
-          current_name_am: certificateSigners.president.nameAm || "ኪርኮስ አሸብር",
-          signature_url: "https://api.dbu.edu/assets/signatures/union_pres.png",
-        },
-        right_slot: {
-          title_en: certificateSigners.dean.title || "Student Service Dean",
-          title_am: "የተማሪዎች አገልግሎት ዲን",
-          current_name_en: certificateSigners.dean.name,
-          current_name_am: certificateSigners.dean.nameAm || "ጊዘው ፈጠነ",
-          signature_url: "https://api.dbu.edu/assets/signatures/student_dean.png",
-        },
-      },
-    });
+    setActiveCertificate({ ...certificate.presentation, isPreview: false });
   };
 
-  const issueCertificate = async (entry, suppliedNameAm = "") => {
+  const previewCertificate = async (entry) => {
     const club = entry.club;
-    const membership = entry.membership;
     const clubId = club?._id || club?.id;
-    const eligibilityResponse = await apiService.verifyCertificateEligibility(clubId);
-    if (!eligibilityResponse?.success || !eligibilityResponse.eligible) {
-      const attendanceMessage = eligibilityResponse?.percentage != null
-        ? `Your attendance is ${eligibilityResponse.percentage}%; ${eligibilityResponse.required}% is required.`
-        : "This club has not enabled certificate issuance for your membership.";
-      throw new Error(eligibilityResponse?.message || attendanceMessage);
-    }
-
-    const joinedAt = membership.joinedAt || new Date().toISOString();
-    const issueDate = new Date();
-    const result = await apiService.issueCertificate({
-      studentId,
-      clubId,
-      role: "Active Member",
-      roleAm: "ንቁ አባል",
-      clubNameAm: club.nameAm || club.name,
-      joinedAt,
-      startDateGC: formatDate(joinedAt),
-      endDateGC: formatDate(issueDate),
-      startDateEC: formatCalendarDate(joinedAt, "ethiopic"),
-      endDateEC: formatCalendarDate(issueDate, "ethiopic"),
-    });
-
-    if (!result?.success || !result.certificate?.certificateNumber || !result.certificate?.verificationCode) {
-      throw new Error(result?.message || "The certificate was not confirmed by the official registry.");
-    }
-
-    const issuedCertificate = {
-      ...result.certificate,
-      studentId,
-      studentName: result.certificate.studentName || user?.name,
-      clubId,
-      clubName: result.certificate.clubName || club.name,
-      clubNameAm: club.nameAm || club.name,
-      role: result.certificate.role || "Active Member",
-      roleAm: "ንቁ አባል",
-      joinedAt,
-      issueDate: result.certificate.issueDate || issueDate.toISOString(),
-    };
-    setCertificates((current) => [
-      issuedCertificate,
-      ...current.filter(
-        (certificate) =>
-          !(String(certificate.clubId) === String(clubId) &&
-            certificate.role === issuedCertificate.role &&
-            certificate.status === "VALID")
-      ),
-    ]);
-    toast.success(result.isExisting ? "Your registered certificate is ready." : "Your certificate is registered.");
-    setNamePromptClub(null);
-    openCertificate(issuedCertificate, club, suppliedNameAm || user?.nameAm);
-    setEligibility((current) => ({
-      ...current,
-      [clubId]: { ...eligibilityResponse, eligible: false },
-    }));
-  };
-
-  const handleIssueClick = async (entry) => {
     if (issuanceInProgress.current) return;
-    const clubId = entry.club?._id || entry.club?.id;
-    if (!user?.nameAm || !/[ሀ-ፐ]/.test(user.nameAm)) {
-      setNamePromptClub(entry);
-      setNameAm("");
-      return;
-    }
     issuanceInProgress.current = true;
     setIssuingClubId(clubId);
     try {
-      await issueCertificate(entry);
+      const response = await apiService.previewCertificate({ studentId, clubId });
+      if (!response?.success || !response.data) {
+        throw new Error(response?.missingRequirements?.join(" ") || response?.message || "Certificate preview could not be prepared.");
+      }
+      setActiveCertificate({
+        ...response.data,
+        isPreview: true,
+        studentId,
+        clubId,
+        role: response.data.student_role_en,
+      });
     } catch (error) {
-      toast.error(error.message || "Could not issue the certificate.");
+      toast.error(error.message || "Could not prepare the certificate preview.");
     } finally {
       issuanceInProgress.current = false;
       setIssuingClubId("");
     }
   };
 
-  const handleSaveNameAndIssue = async (event) => {
-    event.preventDefault();
-    if (issuanceInProgress.current) return;
-    if (!/[ሀ-ፐ]/.test(nameAm.trim())) {
-      toast.error("Enter your name using Amharic characters.");
-      return;
-    }
-    const clubId = namePromptClub?.club?._id || namePromptClub?.club?.id;
+  const handleIssuePreview = async () => {
+    if (!activeCertificate?.isPreview || issuanceInProgress.current) return;
+    const clubId = activeCertificate.clubId;
     issuanceInProgress.current = true;
-    setSavingName(true);
     setIssuingClubId(clubId);
     try {
-      const updateResponse = await apiService.updateProfile({ nameAm: nameAm.trim() });
-      if (!updateResponse?.success) {
-        throw new Error(updateResponse?.message || "Your Amharic name could not be saved.");
+      const result = await apiService.issueCertificate({
+        studentId: activeCertificate.studentId,
+        clubId,
+        role: activeCertificate.role,
+      });
+      if (!result?.success || !result.presentation) {
+        throw new Error(result?.message || "The official registry did not confirm this certificate.");
       }
-      updateUserSession({ nameAm: nameAm.trim() });
-      await issueCertificate(namePromptClub, nameAm.trim());
+      const issuedPresentation = { ...result.presentation, isPreview: false };
+      setActiveCertificate(issuedPresentation);
+      await loadData(true);
+      toast.success(result.isExisting ? "Your registered certificate is ready." : "Your certificate is registered.");
     } catch (error) {
       toast.error(error.message || "Could not issue the certificate.");
     } finally {
       issuanceInProgress.current = false;
-      setSavingName(false);
       setIssuingClubId("");
     }
   };
@@ -330,13 +203,6 @@ export function MyCertificatesPage() {
           </button>
         </div>
       )}
-      {signerError && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p>Certificates can still be registered and verified, but printing is unavailable until the university updates its signatory records.</p>
-        </div>
-      )}
-
       <section className="grid gap-4 sm:grid-cols-2" aria-label="Certificate summary">
         <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white p-5">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
@@ -410,9 +276,7 @@ export function MyCertificatesPage() {
                     {isValid && (
                       <button
                         type="button"
-                        onClick={() => openCertificate(certificate, club)}
-                        disabled={!certificateSigners}
-                        title={!certificateSigners ? "Official signatory details are unavailable" : undefined}
+                        onClick={() => openCertificate(certificate)}
                         className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                       >
                         <Award className="h-4 w-4" />
@@ -482,9 +346,10 @@ export function MyCertificatesPage() {
                       ) : check?.success ? (
                         <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-amber-800">
                           <Clock3 className="h-4 w-4" />
-                          {check.certificateDownloadEnabled === false
-                            ? "Certificate issuance is currently disabled by this club."
-                            : `${check.percentage ?? 0}% attendance · ${check.required ?? 75}% required`}
+                          {check.missingRequirements?.join(" ") ||
+                            (check.certificateDownloadEnabled === false
+                              ? "Certificate issuance is currently disabled by this club."
+                              : `${check.percentage ?? 0}% attendance · ${check.required ?? 75}% required`)}
                         </p>
                       ) : check ? (
                         <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-rose-700">
@@ -500,12 +365,12 @@ export function MyCertificatesPage() {
                       {!certificate && (
                         <button
                           type="button"
-                          onClick={() => handleIssueClick(entry)}
+                          onClick={() => previewCertificate(entry)}
                           disabled={!eligible || isIssuing}
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                         >
                           {isIssuing ? <Loader className="h-4 w-4 animate-spin" /> : <Award className="h-4 w-4" />}
-                          {isIssuing ? "Registering…" : "Generate certificate"}
+                          {isIssuing ? "Preparing…" : "Preview certificate"}
                         </button>
                       )}
                     </div>
@@ -517,55 +382,14 @@ export function MyCertificatesPage() {
         )}
       </section>
 
-      {namePromptClub && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/60 p-4">
-          <form
-            onSubmit={handleSaveNameAndIssue}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="certificate-name-title"
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
-          >
-            <h2 id="certificate-name-title" className="text-lg font-bold text-slate-900">Add your Amharic name</h2>
-            <p className="mt-2 text-sm text-slate-600">
-              A bilingual certificate needs your name in Amharic. It will be saved to your student profile before the certificate is registered.
-            </p>
-            <label htmlFor="certificate-name-am" className="mt-4 block text-sm font-semibold text-slate-700">
-              Amharic name
-            </label>
-            <input
-              id="certificate-name-am"
-              value={nameAm}
-              onChange={(event) => setNameAm(event.target.value)}
-              autoFocus
-              required
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100"
-            />
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setNamePromptClub(null)}
-                disabled={savingName}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingName}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
-              >
-                {savingName && <Loader className="h-4 w-4 animate-spin" />}
-                Save and generate
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {activeCertificate && (
         <div className="fixed inset-0 z-[1100] overflow-y-auto bg-slate-950/90">
-          <CertificateTemplate data={activeCertificate} onDispose={() => setActiveCertificate(null)} />
+          <CertificateTemplate
+            data={activeCertificate}
+            onIssue={activeCertificate.isPreview ? handleIssuePreview : undefined}
+            issueBusy={Boolean(issuingClubId)}
+            onDispose={() => setActiveCertificate(null)}
+          />
         </div>
       )}
     </main>

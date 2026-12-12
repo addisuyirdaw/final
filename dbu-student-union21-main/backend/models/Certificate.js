@@ -1,6 +1,7 @@
 /** @format */
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const tenantOwnedPlugin = require('../utils/tenantOwnedPlugin');
 
 // ─────────────────────────────────────────────
 // Counter sub-document for auto-incrementing cert number
@@ -34,6 +35,7 @@ const certificateSchema = new mongoose.Schema(
     // Student info (denormalised so the record is self-contained even if User is deleted)
     studentId: { type: String, required: true, index: true },   // User._id
     studentName: { type: String, required: true, trim: true },
+    studentNameAm: { type: String, trim: true },
     studentUsername: { type: String, trim: true },              // dbu + 8 digits
     studentDepartment: { type: String, trim: true },
     studentYear: { type: String, trim: true },
@@ -49,6 +51,22 @@ const certificateSchema = new mongoose.Schema(
     // Bilingual display strings stored for consistent re-render
     roleAm: { type: String, trim: true },
     clubNameAm: { type: String, trim: true },
+    signatories: {
+      studentUnionPresident: {
+        name: { type: String, trim: true },
+        nameAm: { type: String, trim: true },
+        title: { type: String, trim: true },
+        titleAm: { type: String, trim: true },
+        signatureUrl: { type: String, trim: true },
+      },
+      studentServicesDean: {
+        name: { type: String, trim: true },
+        nameAm: { type: String, trim: true },
+        title: { type: String, trim: true },
+        titleAm: { type: String, trim: true },
+        signatureUrl: { type: String, trim: true },
+      },
+    },
 
     // Service period
     issueDate: { type: Date, required: true, default: Date.now },
@@ -74,10 +92,18 @@ const certificateSchema = new mongoose.Schema(
     revokeReason: { type: String, trim: true },
     revokedAt: { type: Date },
     revokedBy: { type: String },
+    statusHistory: [{
+      fromStatus: { type: String, default: null },
+      toStatus: { type: String, required: true },
+      changedBy: { type: String, required: true },
+      changedAt: { type: Date, required: true },
+    }],
 
-    // HMAC-SHA256 of: certificateNumber|studentId|clubId|role|issueDate
-    // Generated on the backend using CERTIFICATE_HMAC_SECRET — never exposed
+    // Version 1 hashes identity fields; version 2 adds bilingual snapshots; version 3
+    // also authenticates verification and lifecycle data.
+    // The secret is generated and verified only by the backend.
     verificationHash: { type: String, required: true },
+    integrityVersion: { type: Number, default: 1 },
   },
   { timestamps: true }
 );
@@ -116,10 +142,72 @@ certificateSchema.statics.generateVerificationCode = function () {
  * Compute HMAC-SHA256 of the certificate's key fields.
  * Uses CERTIFICATE_HMAC_SECRET from env — never sent to the client.
  */
-certificateSchema.statics.computeHash = function (certNumber, studentId, clubId, role, issueDate) {
+certificateSchema.statics.computeHash = function (
+  certNumber,
+  studentId,
+  clubId,
+  role,
+  issueDate,
+  bilingualData,
+  integrityVersion = bilingualData ? 2 : 1
+) {
   const secret = process.env.CERTIFICATE_HMAC_SECRET;
   if (!secret) throw new Error('CERTIFICATE_HMAC_SECRET is not set in environment');
-  const payload = [certNumber, studentId, clubId, role, new Date(issueDate).toISOString()].join('|');
+  const fields = [certNumber, studentId, clubId, role, new Date(issueDate).toISOString()];
+  if (bilingualData) {
+    fields.push(JSON.stringify({
+      studentName: bilingualData.studentName || '',
+      studentNameAm: bilingualData.studentNameAm || '',
+      clubName: bilingualData.clubName || '',
+      clubNameAm: bilingualData.clubNameAm || '',
+      roleAm: bilingualData.roleAm || '',
+      startDateGC: bilingualData.startDateGC || '',
+      endDateGC: bilingualData.endDateGC || '',
+      startDateEC: bilingualData.startDateEC || '',
+      endDateEC: bilingualData.endDateEC || '',
+      joinedAt: bilingualData.joinedAt ? new Date(bilingualData.joinedAt).toISOString() : '',
+      signatories: {
+        studentUnionPresident: {
+          name: bilingualData.signatories?.studentUnionPresident?.name || '',
+          nameAm: bilingualData.signatories?.studentUnionPresident?.nameAm || '',
+          title: bilingualData.signatories?.studentUnionPresident?.title || '',
+          titleAm: bilingualData.signatories?.studentUnionPresident?.titleAm || '',
+          signatureUrl: bilingualData.signatories?.studentUnionPresident?.signatureUrl || '',
+        },
+        studentServicesDean: {
+          name: bilingualData.signatories?.studentServicesDean?.name || '',
+          nameAm: bilingualData.signatories?.studentServicesDean?.nameAm || '',
+          title: bilingualData.signatories?.studentServicesDean?.title || '',
+          titleAm: bilingualData.signatories?.studentServicesDean?.titleAm || '',
+          signatureUrl: bilingualData.signatories?.studentServicesDean?.signatureUrl || '',
+        },
+      },
+    }));
+    if (integrityVersion >= 3) {
+      const statusHistory = Array.isArray(bilingualData.statusHistory)
+        ? bilingualData.statusHistory.map((entry) => ({
+            fromStatus: entry.fromStatus || '',
+            toStatus: entry.toStatus || '',
+            changedBy: entry.changedBy || '',
+            changedAt: entry.changedAt ? new Date(entry.changedAt).toISOString() : '',
+          }))
+        : [];
+      fields.push(JSON.stringify({
+        verificationCode: bilingualData.verificationCode || '',
+        status: bilingualData.status || '',
+        revokeReason: bilingualData.revokeReason || '',
+        revokedAt: bilingualData.revokedAt ? new Date(bilingualData.revokedAt).toISOString() : '',
+        revokedBy: bilingualData.revokedBy || '',
+        issuedBy: bilingualData.issuedBy || '',
+        issuedByName: bilingualData.issuedByName || '',
+        studentUsername: bilingualData.studentUsername || '',
+        studentDepartment: bilingualData.studentDepartment || '',
+        studentYear: bilingualData.studentYear || '',
+        statusHistory,
+      }));
+    }
+  }
+  const payload = fields.join('|');
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 };
 
@@ -134,12 +222,44 @@ certificateSchema.methods.verifyIntegrity = function () {
       this.studentId,
       this.clubId,
       this.role,
-      this.issueDate
+      this.issueDate,
+      this.integrityVersion >= 2
+        ? {
+            studentNameAm: this.studentNameAm,
+            studentName: this.studentName,
+            clubName: this.clubName,
+            clubNameAm: this.clubNameAm,
+            roleAm: this.roleAm,
+            startDateGC: this.startDateGC,
+            endDateGC: this.endDateGC,
+            startDateEC: this.startDateEC,
+            endDateEC: this.endDateEC,
+            joinedAt: this.joinedAt,
+            signatories: this.signatories?.toObject ? this.signatories.toObject() : this.signatories,
+            verificationCode: this.verificationCode,
+            status: this.status,
+            revokeReason: this.revokeReason,
+            revokedAt: this.revokedAt,
+            revokedBy: this.revokedBy,
+            issuedBy: this.issuedBy,
+            issuedByName: this.issuedByName,
+            studentUsername: this.studentUsername,
+            studentDepartment: this.studentDepartment,
+            studentYear: this.studentYear,
+            statusHistory: this.statusHistory?.map((entry) =>
+              entry.toObject ? entry.toObject() : entry
+            ),
+          }
+        : undefined,
+      this.integrityVersion
     );
     return expected === this.verificationHash;
   } catch {
     return false;
   }
 };
+
+certificateSchema.plugin(tenantOwnedPlugin);
+certificateSchema.index({ institutionId: 1, studentId: 1, clubId: 1, role: 1, status: 1 });
 
 module.exports = mongoose.model('Certificate', certificateSchema);

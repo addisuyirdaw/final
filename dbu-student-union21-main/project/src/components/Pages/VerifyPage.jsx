@@ -74,6 +74,10 @@ export function VerifyPage() {
   };
 
   const cert = result?.certificate;
+  const certificateSignatories = [
+    { title: "Student Union President", profile: cert?.signatories?.studentUnionPresident },
+    { title: "Student Services Dean", profile: cert?.signatories?.studentServicesDean },
+  ];
   const isValid = result?.found && !result?.tampered && cert?.status === "VALID";
   const isRevoked = result?.found && cert?.status === "REVOKED";
   const isCancelled = result?.found && cert?.status === "CANCELLED";
@@ -218,28 +222,16 @@ export function VerifyPage() {
                 <div className="p-6 sm:p-8 space-y-6">
                   {/* Student Info Card */}
                   <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 bg-slate-900/80 p-5 rounded-xl border border-slate-700/60">
-                    <img
-                      src={cert.profileImage || "https://images.pexels.com/photos/3763188/pexels-photo-3763188.jpeg?auto=compress&cs=tinysrgb&w=400"}
-                      alt={cert.studentName}
-                      className="w-24 h-24 rounded-xl object-cover border-2 border-amber-500/40 shadow-md flex-shrink-0"
-                      onError={(e) => {
-                        e.target.src = "https://images.pexels.com/photos/3763188/pexels-photo-3763188.jpeg?auto=compress&cs=tinysrgb&w=400";
-                      }}
-                    />
+                    <div className="w-16 h-16 rounded-xl border border-amber-500/40 bg-slate-800 flex items-center justify-center text-amber-400 flex-shrink-0">
+                      <User className="w-8 h-8" aria-hidden="true" />
+                    </div>
                     <div className="flex-1 space-y-2 text-center sm:text-left">
                       <div>
                         <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">Recipient Name</span>
                         <h3 className="text-2xl font-bold text-amber-400">{cert.studentName}</h3>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-sm">
-                        <div>
-                          <span className="text-slate-500 text-xs">Student ID / Username:</span>
-                          <p className="font-mono text-slate-200 font-medium">{cert.studentUsername || "N/A"}</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 text-xs">Department:</span>
-                          <p className="text-slate-200">{cert.studentDepartment || "Debre Berhan University"}</p>
-                        </div>
+                        {cert.studentNameAm && (
+                          <p className="text-lg text-slate-200" lang="am" dir="auto">{cert.studentNameAm}</p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -251,6 +243,7 @@ export function VerifyPage() {
                         <Building className="w-4 h-4" /> Issuing Club / Organization
                       </div>
                       <p className="text-white font-bold text-lg">{cert.clubName}</p>
+                      {cert.clubNameAm && <p className="text-slate-200" lang="am" dir="auto">{cert.clubNameAm}</p>}
                       <p className="text-xs text-slate-400">Debre Berhan University Student Union</p>
                     </div>
 
@@ -259,6 +252,7 @@ export function VerifyPage() {
                         <Award className="w-4 h-4" /> Position / Role Recognized
                       </div>
                       <p className="text-white font-bold text-lg">{cert.role}</p>
+                      {cert.roleAm && <p className="text-slate-200" lang="am" dir="auto">{cert.roleAm}</p>}
                       <p className="text-xs text-slate-400">Official Service Role</p>
                     </div>
 
@@ -272,14 +266,43 @@ export function VerifyPage() {
                       <p className="text-xs text-slate-400">Gregorian Calendar</p>
                     </div>
 
-                    <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/40 space-y-1">
-                      <div className="flex items-center gap-2 text-amber-500 text-xs font-semibold uppercase">
-                        <User className="w-4 h-4" /> Authorized Signature
-                      </div>
-                      <p className="text-slate-200 text-sm font-semibold">{cert.issuedByName || "DBU Student Union Office"}</p>
-                      <p className="text-xs text-slate-400">Office of Student Affairs</p>
-                    </div>
                   </div>
+
+                  <section className="bg-slate-900/50 p-4 sm:p-5 rounded-xl border border-slate-700/40 space-y-3">
+                    <h3 className="text-amber-500 text-xs font-semibold uppercase">
+                      Authorized signatories / ፈራሚዎች
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {certificateSignatories.map(({ title, profile }) => {
+                        const signatureUrl = profile?.signatureUrl;
+                        const safeSignatureUrl =
+                          typeof signatureUrl === "string" &&
+                          (signatureUrl.startsWith("/uploads/") || /^https:\/\//i.test(signatureUrl));
+                        return (
+                          <div key={title} className="rounded-lg border border-slate-700/40 p-3">
+                            <p className="text-slate-400 text-xs font-semibold">{title}</p>
+                            {profile?.name && <p className="text-white font-semibold mt-1">{profile.name}</p>}
+                            {profile?.nameAm && <p className="text-slate-200" lang="am" dir="auto">{profile.nameAm}</p>}
+                            {(profile?.title || profile?.titleAm) && (
+                              <p className="text-slate-400 text-xs mt-1">
+                                {[profile.title, profile.titleAm].filter(Boolean).join(" / ")}
+                              </p>
+                            )}
+                            {safeSignatureUrl ? (
+                              <img
+                                src={signatureUrl}
+                                alt={`${title} signature`}
+                                className="mt-2 h-10 max-w-36 object-contain object-left"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <p className="text-slate-500 text-xs mt-2">Signature unavailable in this record.</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
 
                   {/* Verification Cryptographic Proof */}
                   <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 font-mono text-xs space-y-1">

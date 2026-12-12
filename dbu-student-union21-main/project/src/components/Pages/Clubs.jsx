@@ -1999,9 +1999,6 @@ export function Clubs() {
   const [showNewClubForm, setShowNewClubForm] = useState(false);
   const [activeCertificateData, setActiveCertificateData] = useState(null);
   const certificateIssuanceInProgress = useRef(false);
-  const [missingAmharicNamePrompt, setMissingAmharicNamePrompt] = useState(null);
-  const [missingAmharicNameInput, setMissingAmharicNameInput] = useState("");
-  const [missingAmharicNameLoading, setMissingAmharicNameLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editingClubId, setEditingClubId] = useState(null);
   const [newClub, setNewClub] = useState({
@@ -2535,395 +2532,56 @@ export function Clubs() {
 
   const handleDownloadCertificate = async (customData) => {
     const data = customData || eligibleData;
-    const isPrivilegedIssuer =
-      user?.isAdmin === true ||
-      user?.role === 'admin' ||
-      user?.role === 'system_admin' ||
-      user?.role === 'clubs_coordinator' ||
-      user?.role === 'clubAdmin' ||
-      user?.role === 'club_admin';
-    if (!data) return;
-    if (!isPrivilegedIssuer && !data.eligible) return;
-
-    const userId = (customData && customData.userId) ? customData.userId : (user?._id || user?.id || "");
-    const isRep = data.isRepresentative || data.role === 'president';
-    const isSample = !!data.isSample;
-
-    // ── Dynamic Signatories from Live Backend Data ──────────────────────────
-    const presidentOfficer = suOfficers.find(o => o.priority === 1) ||
-                             suOfficers.find(o => o.title?.toLowerCase().includes('president')) ||
-                             suOfficers[0];
-    const presidentName    = presidentOfficer?.name  || 'Kirkos Ashebir';
-    const presidentTitleAm = 'የተማሪዎች ሕብረት ፕሬዝዳንት';
-    const presidentTitleEn = presidentOfficer?.title || 'Student Union President';
-    // Use the official signature image from api.dbu.edu (not the profile photo)
-    const presidentSigUrl  = 'https://api.dbu.edu/assets/signatures/union_pres.png';
-
-    const dean      = deanOfficer;
-    const deanName  = dean?.name  || 'Giziew Fetene';
-    const deanNameAm = 'ጊዘው ፈጠነ';
-    const deanTitleAm = 'የተማሪዎች አገልግሎት ዲን';
-    const deanTitleEn = dean?.title || 'Student Service Dean';
-    // Use the official signature image from api.dbu.edu (not the profile photo)
-    const deanSigUrl  = 'https://api.dbu.edu/assets/signatures/student_dean.png';
-
-    // ── Dynamic Dates (start = club join date, end = certificate issue date) ─
-    // Ethiopian calendar converter
-    const toEthiopian = (jsDate) => {
-      const d = new Date(jsDate);
-      // Offset between Gregorian and Ethiopian epoch
-      const etYear  = d.getFullYear() - (d.getMonth() >= 8 ? 7 : 8);
-      // Approximate Ethiopian month (simplified; good enough for certificates)
-      const etMonth = ((d.getMonth() + 9) % 12) + 1;
-      const etDay   = d.getDate();
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${pad(etDay)}/${pad(etMonth)}/${etYear}`;
-    };
-
-    const startJs  = data.joinedAt  ? new Date(data.joinedAt)  : (selectedClubDetails?.createdAt ? new Date(selectedClubDetails.createdAt) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
-    const endJs    = data.printDate ? new Date(data.printDate) : new Date();
-    const fmtGC = (d) => `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
-
-    // ── Role labels ────────────────────────────────────────────────────────
-    const studentRoleEn = isSample ? 'Active Member' : (isRep ? 'Club Representative' : 'Active Member');
-    const studentRoleAm = isSample ? 'ንቁ አባል'         : (isRep ? 'የክለብ ተወካይ'          : 'ንቁ አባል');
-
-    // ── Translate any English or transliterated club name to its canonical Amharic equivalent ──
-    const getClubAmharicName = (enName) => {
-      if (!enName) return 'የተማሪዎች ሕብረት ክለብ';
-      const key = enName.toLowerCase().trim();
-      const clubMap = {
-        // Charity / Bego Adragot
-        'charity club':          'በጎ አድራጎት ክለብ',
-        'charity':               'በጎ አድራጎት ክለብ',
-        'bego adragot':          'በጎ አድራጎት ክለብ',
-        'bego adragot club':     'በጎ አድራጎት ክለብ',
-        'begoo adragot':         'በጎ አድራጎት ክለብ',
-        'begoadragot':           'በጎ አድራጎት ክለብ',
-        'volunteer club':        'በጎ አድራጎት ክለብ',
-        // Law
-        'law club':              'የሕግ ክለብ',
-        'law':                   'የሕግ ክለብ',
-        // Career
-        'career club':           'የሙያ ዕድገት ክለብ',
-        'career':                'የሙያ ዕድገት ክለብ',
-        'career development club': 'የሙያ ዕድገት ክለብ',
-        // Debate
-        'debate club':           'የክርክር ክለብ',
-        'debate':                'የክርክር ክለብ',
-        // Drama
-        'drama club':            'የድራማ ክለብ',
-        'drama':                 'የድራማ ክለብ',
-        'theater club':          'የቴአትር ክለብ',
-        // Science
-        'science club':          'የሳይንስ ክለብ',
-        'science':               'የሳይንስ ክለብ',
-        // Technology
-        'technology club':       'የቴክኖሎጂ ክለብ',
-        'tech club':             'የቴክኖሎጂ ክለብ',
-        'it club':               'የቴክኖሎጂ ክለብ',
-        // Mechanical
-        'mechanical club':       'የሜካኒካ ክለብ',
-        'mechanical':            'የሜካኒካ ክለብ',
-        // Sports
-        'sports club':           'የስፖርት ክለብ',
-        'sport club':            'የስፖርት ክለብ',
-        'sports':                'የስፖርት ክለብ',
-        // Art
-        'art club':              'የጥበብ ክለብ',
-        'arts club':             'የጥበብ ክለብ',
-        'art':                   'የጥበብ ክለብ',
-        // Booking / Library
-        'booking club':          'የቡኪንግ ክለብ',
-        'booking':               'የቡኪንግ ክለብ',
-        // Idea / Innovation
-        'idea club':             'የሃሳብ ልውውጥ ክለብ',
-        'idea':                  'የሃሳብ ልውውጥ ክለብ',
-        'innovation club':       'የፈጠራ ሃሳብ ክለብ',
-        // Truth
-        'truth club':            'የእውነት ክለብ',
-        'truth':                 'የእውነት ክለብ',
-        // Environmental
-        'environmental club':    'የአካባቢ ጥበቃ ክለብ',
-        'environment club':      'የአካባቢ ጥበቃ ክለብ',
-        // Entrepreneurship
-        'entrepreneurship club': 'የስራ ፈጠራ ክለብ',
-        // Journalism / Media
-        'journalism club':       'የጋዜጠኝነት ክለብ',
-        'media club':            'የሚዲያ ክለብ',
-        // Student Union
-        'student union':         'የተማሪዎች ሕብረት',
-        'student union club':    'የተማሪዎች ሕብረት ክለብ',
-      };
-      if (clubMap[key]) return clubMap[key];
-      // Partial-match fallback — checks if stored name contains any known key
-      for (const [k, v] of Object.entries(clubMap)) {
-        if (key.includes(k)) return v;
-      }
-      // Generic fallback: just append "ክለብ" if not already Amharic-suffixed
-      return key.endsWith('ክለብ') ? enName : `${enName} ክለብ`;
-    };
-
-    // ── Translate any English or transliterated club name to its canonical English equivalent ──
-    const getClubEnglishName = (name) => {
-      if (!name) return 'Student Union Club';
-      const key = name.toLowerCase().trim();
-      const clubMap = {
-        // Charity / Bego Adragot
-        'charity club':          'Charity Club',
-        'charity':               'Charity Club',
-        'bego adragot':          'Charity Club',
-        'bego adragot club':     'Charity Club',
-        'begoo adragot':         'Charity Club',
-        'begoadragot':           'Charity Club',
-        'volunteer club':        'Charity Club',
-        // Law
-        'law club':              'Law Club',
-        'law':                   'Law Club',
-        'law association':       'Law Association Club',
-        'law association club':  'Law Association Club',
-        // Career
-        'career club':           'Career Club',
-        'career':                'Career Club',
-        'career development club': 'Career Development Club',
-        // Debate
-        'debate club':           'Debate Club',
-        'debate':                'Debate Club',
-        // Drama
-        'drama club':            'Drama Club',
-        'drama':                 'Drama Club',
-        'theater club':          'Theater Club',
-        // Science
-        'science club':          'Science Club',
-        'science':               'Science Club',
-        // Technology
-        'technology club':       'Technology Club',
-        'tech club':             'Technology Club',
-        'it club':               'Technology Club',
-        // Mechanical
-        'mechanical club':       'Mechanical Club',
-        'mechanical':            'Mechanical Club',
-        // Sports
-        'sports club':           'Sports Club',
-        'sport club':            'Sports Club',
-        'sports':                'Sports Club',
-        // Art
-        'art club':              'Art Club',
-        'arts club':             'Art Club',
-        'art':                   'Art Club',
-        // Booking / Library
-        'booking club':          'Booking Club',
-        'booking':               'Booking Club',
-        // Idea / Innovation
-        'idea club':             'Idea Club',
-        'idea':                  'Idea Club',
-        'idea hub':              'Idea Hub',
-        'innovation club':       'Innovation Club',
-        // Truth
-        'truth club':            'Truth Club',
-        'truth':                 'Truth Club',
-        'truth culture club':    'Truth Culture Club',
-        // Environmental
-        'environmental club':    'Environmental Club',
-        'environment club':      'Environmental Club',
-        // Entrepreneurship
-        'entrepreneurship club': 'Entrepreneurship Club',
-        // Journalism / Media
-        'journalism club':       'Journalism Club',
-        'media club':            'Media Club',
-        // Student Union
-        'student union':         'Student Union',
-        'student union club':    'Student Union Club',
-      };
-      if (clubMap[key]) return clubMap[key];
-      // Partial-match fallback — checks if stored name contains any known key
-      for (const [k, v] of Object.entries(clubMap)) {
-        if (key.includes(k)) return v;
-      }
-      return name;
-    };
-
-    // ── Build the universal JSON schema for CertificateTemplate ───────────
-    const rawClubName = data.clubName || selectedClubDetails?.name || 'Student Union Club';
-    const clubNameEn  = getClubEnglishName(rawClubName);
-    const clubNameAm  = data.clubNameAm || selectedClubDetails?.nameAm || getClubAmharicName(rawClubName);
-
-    const startDateGC = `${fmtGC(startJs)} G.C`;
-    const endDateGC   = `${fmtGC(endJs)} G.C`;
-    const startDateEC = `${toEthiopian(startJs)} ዓ.ም`;
-    const endDateEC   = `${toEthiopian(endJs)} ዓ.ም`;
-
-    // ── Persist to database (idempotent — returns existing if already issued) ──
-    // For sample/preview certificates we skip the DB call
-    let certNumber   = '';
-    let verifyCode   = '';
-    let verifyUrl    = '';
-    let certificateIssueDate = '';
-
-    if (!isSample) {
-      if (certificateIssuanceInProgress.current) {
-        toast.error('Certificate registration is already in progress. Please wait.');
-        return;
-      }
-
-      certificateIssuanceInProgress.current = true;
-      const issueToast = toast.loading('Registering certificate in official database...');
-      try {
-        const issueRes = await apiService.issueCertificate({
-          studentId:         userId,
-          studentName:       data.studentName || data.name || user?.name || '',
-          studentUsername:   user?.username || '',
-          studentDepartment: user?.department || '',
-          studentYear:       user?.year || '',
-          profileImage:      user?.profileImage || '',
-          clubId:            selectedClubDetails?._id || data.clubId || '',
-          clubName:          clubNameEn,
-          clubNameAm,
-          role:              studentRoleEn,
-          roleAm:            studentRoleAm,
-          joinedAt:          startJs.toISOString(),
-          startDateGC,
-          endDateGC,
-          startDateEC,
-          endDateEC,
-        });
-        toast.dismiss(issueToast);
-
-        const issuedCertificate = issueRes?.certificate;
-        const issuedCertificateNumber =
-          typeof issuedCertificate?.certificateNumber === 'string'
-            ? issuedCertificate.certificateNumber.trim()
-            : '';
-        const issuedVerificationCode =
-          typeof issuedCertificate?.verificationCode === 'string'
-            ? issuedCertificate.verificationCode.trim()
-            : '';
-
-        if (
-          issueRes?.success &&
-          issuedCertificateNumber &&
-          issuedVerificationCode
-        ) {
-          certNumber = issuedCertificateNumber;
-          verifyCode = issuedVerificationCode;
-          verifyUrl  = getPublicVerificationUrl(certNumber);
-          certificateIssueDate = issuedCertificate.issueDate || '';
-          if (issueRes.isExisting) {
-            toast.success('Certificate retrieved from official registry.');
-          } else {
-            toast.success('Certificate registered in official DBU database.');
-          }
-        } else {
-          toast.error('Could not register the certificate. No certificate was generated.');
-          return;
-        }
-      } catch (issueErr) {
-        toast.dismiss(issueToast);
-        console.error('Certificate issue error:', issueErr);
-        toast.error(
-          issueErr?.message
-            ? `Certificate issuance failed: ${issueErr.message}`
-            : 'Could not reach the certificate registry. No certificate was generated.'
-        );
-        return;
-      } finally {
-        certificateIssuanceInProgress.current = false;
-      }
-    }
-
-    const recipientEnName = data.studentName || data.name || user?.name || '_______________';
-    let recipientAmName = data.studentNameAm || data.nameAm || user?.nameAm;
-    if (!recipientAmName || !/[ሀ-ፐ]/.test(recipientAmName)) {
-      setMissingAmharicNamePrompt({ data, userId: data.userId || user?._id || user?.id });
-      setMissingAmharicNameInput("");
+    const studentId = data?.userId || user?._id || user?.id;
+    const clubId = selectedClubDetails?._id || selectedClubDetails?.id || data?.clubId;
+    if (!studentId || !clubId) {
+      toast.error("Select a club and a linked student account before previewing.");
       return;
     }
 
-    const certPayload = {
-      certificate_id:    certNumber,
-      isSample,
-      issue_date: certificateIssueDate,
-      verification_code: verifyCode,
-      verification_url:  verifyUrl,
-      recipient_name_en: recipientEnName,
-      recipient_name_am: recipientAmName,
-
-      // Dynamic Club Variables — proper bilingual names for all 12+ clubs
-      club_name_en: clubNameEn,
-      club_name_am: clubNameAm,
-
-      // Dynamic Role Variables — populated per member
-      student_role_en: studentRoleEn,
-      student_role_am: studentRoleAm,
-
-      start_date_gc: startDateGC,
-      end_date_gc:   endDateGC,
-      start_date_ec: startDateEC,
-      end_date_ec:   endDateEC,
-
-      university_logo_url: 'https://api.dbu.edu/assets/logo.png',
-
-      roles: {
-        left_slot: {
-          title_en:        presidentTitleEn,
-          title_am:        presidentTitleAm,
-          current_name_en: presidentName,
-          current_name_am: presidentName,
-          signature_url:   presidentSigUrl,
-        },
-        right_slot: {
-          title_en:        deanTitleEn,
-          title_am:        deanTitleAm,
-          current_name_en: deanName,
-          current_name_am: deanNameAm,
-          signature_url:   deanSigUrl,
-        },
-        official_seal_url: null, // Set to your actual stamp URL when available
+    try {
+      const response = await apiService.previewCertificate({ studentId, clubId });
+      if (!response?.success || !response.data) {
+        const details = response?.missingRequirements?.join(" ");
+        throw new Error(details || response?.message || "Certificate preview could not be prepared.");
       }
-    };
-
-    // Show the CertificateTemplate in a full-screen portal overlay
-    setActiveCertificateData(certPayload);
+      const role = response.data.student_role_en;
+      setActiveCertificateData({ ...response.data, isPreview: true, studentId, clubId, role });
+    } catch (error) {
+      toast.error(error.message || "Certificate preview could not be prepared.");
+    }
   };
 
-  const handleSaveMissingAmharicName = async () => {
-    if (!missingAmharicNameInput.trim()) {
-      toast.error("Please enter the Amharic name.");
-      return;
-    }
-    
+  const handleIssueActiveCertificate = async () => {
+    if (!activeCertificateData?.isPreview || certificateIssuanceInProgress.current) return;
+    certificateIssuanceInProgress.current = true;
+    const toastId = toast.loading("Registering certificate...");
     try {
-      setMissingAmharicNameLoading(true);
-      const userId = missingAmharicNamePrompt.userId;
-      const currentUserId = user?._id || user?.id;
-      if (!userId) throw new Error("User ID not found to update.");
-
-      let res;
-      if (userId === currentUserId) {
-        res = await apiService.updateProfile({ nameAm: missingAmharicNameInput.trim() });
-      } else {
-        res = await apiService.updateUser(userId, { nameAm: missingAmharicNameInput.trim() });
+      const result = await apiService.issueCertificate({
+        studentId: activeCertificateData.studentId,
+        clubId: activeCertificateData.clubId,
+        role: activeCertificateData.role,
+      });
+      if (!result?.success || !result.presentation) {
+        throw new Error(result?.message || "The official registry did not confirm this certificate.");
       }
-
-      if (res.success) {
-        toast.success("Amharic name saved successfully.");
-        // Proceed with certificate generation
-        const updatedData = { ...missingAmharicNamePrompt.data, nameAm: missingAmharicNameInput.trim() };
-        setMissingAmharicNamePrompt(null);
-        handleDownloadCertificate(updatedData);
-      } else {
-        throw new Error(res.message || "Failed to update user");
-      }
-    } catch (err) {
-      toast.error(err.message || "Failed to save Amharic name");
-      console.error(err);
+      setActiveCertificateData({
+        ...result.presentation,
+        isPreview: false,
+        studentId: activeCertificateData.studentId,
+        clubId: activeCertificateData.clubId,
+        role: activeCertificateData.role,
+      });
+      toast.success(result.isExisting ? "Existing certificate retrieved." : "Certificate issued and registered.", { id: toastId });
+    } catch (error) {
+      toast.error(error.message || "Certificate issuance failed.", { id: toastId });
     } finally {
-      setMissingAmharicNameLoading(false);
+      certificateIssuanceInProgress.current = false;
     }
   };
 
   const handleDownloadRepCertificate = async (memberUserId, memberName) => {
-    const loadToast = toast.loading("Generating representative certificate...");
+    const loadToast = toast.loading("Preparing representative certificate preview...");
     try {
       const clubId = selectedClubDetails?._id || selectedClubDetails?.id;
       if (!clubId) throw new Error("Select a club before generating a certificate.");
@@ -2938,7 +2596,7 @@ export function Clubs() {
           isRepresentative: true
         });
       } else {
-        toast.error("Failed to generate representative certificate: not eligible.");
+        toast.error(res.missingRequirements?.join(" ") || res.message || "This representative certificate is not eligible.");
       }
     } catch (err) {
       toast.dismiss(loadToast);
@@ -6306,50 +5964,13 @@ export function Clubs() {
           <CertificateTemplate
             data={activeCertificateData}
             onDispose={() => setActiveCertificateData(null)}
+            onIssue={activeCertificateData.isPreview ? handleIssueActiveCertificate : undefined}
           />
         </div>,
         document.body
       )}
 
-      {/* Missing Amharic Name Modal */}
-      {missingAmharicNamePrompt && createPortal(
-        <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl relative border border-slate-100">
-            <h3 className="text-xl font-black text-slate-800 mb-2 flex items-center gap-2">
-              <AlertTriangle className="text-amber-500 w-5 h-5" />
-              Amharic Name Required
-            </h3>
-            <p className="text-sm text-slate-600 mb-4 font-medium leading-relaxed">
-              Amharic name is required to generate the bilingual certificate. Please enter the student's Amharic name below.
-            </p>
-            <input
-              type="text"
-              value={missingAmharicNameInput}
-              onChange={(e) => setMissingAmharicNameInput(e.target.value)}
-              placeholder="e.g. ጊዘው ፈጠነ"
-              className="w-full px-4 py-3 border border-slate-200 rounded-xl mb-4 font-amharic outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all text-slate-900"
-              autoFocus
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setMissingAmharicNamePrompt(null)}
-                className="px-4 py-2 rounded-xl text-sm font-bold text-slate-500 hover:bg-slate-100 transition-colors"
-                disabled={missingAmharicNameLoading}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveMissingAmharicName}
-                disabled={missingAmharicNameLoading}
-                className="px-4 py-2 rounded-xl text-sm font-bold bg-sky-600 hover:bg-sky-700 text-white transition-colors flex items-center gap-2 shadow-md shadow-sky-600/20"
-              >
-                {missingAmharicNameLoading ? <Loader className="w-4 h-4 animate-spin" /> : "Save & Continue"}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+
     </div>
   );
 }
